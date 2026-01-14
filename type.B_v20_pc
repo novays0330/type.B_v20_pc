@@ -1,0 +1,1186 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { 
+    Plus, Trash2, Save, Calculator, User, FileText, CheckSquare, 
+    Settings, List, Sparkles, AlertTriangle, TrendingUp, Download, 
+    BarChart2, ArrowRight, Check, MessageCircle, X, AlignLeft, 
+    AlignCenter, AlignRight, Bold, BookOpen, ArrowUpFromLine, 
+    Filter, FilePlus, RefreshCw, PenTool, Image as ImageIcon, ShieldCheck, Edit3, Lock,
+    ArrowUpCircle, Shield, Users, Key, LogOut, CheckCircle, Clock, Ban, Unlock, Smartphone, Monitor, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ClipboardList, ExternalLink, Wand2, Search,
+    ThumbsUp
+} from 'lucide-react';
+
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
+import { getFirestore, doc, setDoc, getDoc, collection, getDocs, deleteDoc, DocumentData, onSnapshot } from 'firebase/firestore';
+
+// --- Type Declaration for External Libraries ---
+declare global {
+    interface Window {
+        html2canvas: any;
+    }
+}
+
+// --- Firebase Setup ---
+const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+// --- Interfaces ---
+interface ClientInfo { name: string; gender: '남' | '여'; birthDate: string; age: number; totalPremium: number; }
+interface InsuranceItem { id: number; company: string; product: string; joinDate: string; insuredPerson: string; type: '비갱신' | '갱신형'; premium: number; opinion: '유지사용' | '재정비' | '불필요해지' | '전환실비'; additionalComment: string; }
+interface ProposedItem { id: number; company: string; product: string; type: '비갱신' | '갱신형'; term: string; premium: number; memo: string; }
+interface AnalysisItem { group: string; category: string; name: string; recommended: number; current: number; productAmounts: Record<string, number>; addedAmounts: Record<string, number>; }
+interface RefDiagnosis { id: number; ageMin: number; ageMax: number; cancer: number; brain: number; heart: number; premium: string; premiumVal: number; cancerRange: string; twoMajorRange: string; }
+interface GuideText { priority: string; renewal: string; }
+interface UserRegistration { uid: string; name: string; password?: string; status: 'pending' | 'approved' | 'rejected'; requestedAt: string; }
+
+// --- Initial Data Constants ---
+const INITIAL_REF_DIAGNOSIS: RefDiagnosis[] = [
+    { id: 1, ageMin: 20, ageMax: 29, cancer: 70000000, brain: 20000000, heart: 20000000, premium: '약 9~13만원', premiumVal: 110000, cancerRange: '7,000만', twoMajorRange: '2,000만' },
+    { id: 2, ageMin: 30, ageMax: 49, cancer: 50000000, brain: 20000000, heart: 20000000, premium: '약 12~18만원', premiumVal: 150000, cancerRange: '5,000만', twoMajorRange: '2,000만' },
+    { id: 3, ageMin: 50, ageMax: 59, cancer: 50000000, brain: 10000000, heart: 10000000, premium: '약 15~25만원', premiumVal: 200000, cancerRange: '5,000만', twoMajorRange: '1,000만' },
+    { id: 4, ageMin: 60, ageMax: 75, cancer: 30000000, brain: 10000000, heart: 10000000, premium: '약 20~35만원', premiumVal: 275000, cancerRange: '3,000만', twoMajorRange: '1,000만' },
+];
+
+const INITIAL_GUIDE_TEXT: GuideText = {
+    priority: `💡 필수형 (살아있을때 꼭 필요한 보장)\n* 필수 1 : 실비 (병원비 환급)\n* 필수 2 : 암/뇌/심장 진단비\n* 필수 3 : 수술비, 일상배상책임\n\n💡 선택형 (여력 및 상황에 맞춰 준비)\n* 선택 1 : 운전자, 주택화재, 공장/상가\n* 선택 2 : 간병, 치매, 치아 (노후 질환)\n* 선택 3 : 연금, 사망 (가족을 위한 보장)`,
+    renewal: `👍 '비갱신'이 유리할때! (소득 시기 납입)\n📌 납입 완료 후 노후까지 보장\n* 필수 : 암/뇌/심장 진단, 수술비\n* 선택 : 연금, 사망, 간병, 치매\n\n👎 지속적인 관리가 필요한 보장\n* 필수 : 실손의료비 (갱신형만 존재)\n* 선택 : 운전자, 주택/상가 화재, 치아`,
+};
+
+const initialAnalysisItems: AnalysisItem[] = [
+    { group: '필수1', category: '실손의료비', name: '질병 실손의료비', recommended: 50000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수1', category: '실손의료비', name: '상해 실손의료비', recommended: 50000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수2', category: '암 진단비', name: '일반암 진단\n(유사암 제외 / 고액암 포함)', recommended: 50000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수2', category: '암 진단비', name: '소액암 진단\n(유방,방광,전립선,자궁)', recommended: 20000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수2', category: '암 진단비', name: '유사암 진단\n(기타피부,갑상선,경계성종양,제자리)', recommended: 10000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수2', category: '뇌 질환 진단비', name: '뇌혈관 진단\n(초기부터 말기까지)', recommended: 20000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수2', category: '뇌 질환 진단비', name: '뇌졸중 진단\n(중증부터 말기까지)', recommended: 20000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수2', category: '뇌 질환 진단비', name: '뇌출혈 진단\n(말기만 / 뇌질환 중 10% 보장)', recommended: 20000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수2', category: '심장 질환 진단비', name: '허혈심장 진단\n(초기부터 말기까지)', recommended: 20000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수2', category: '심장 질환 진단비', name: '급성심근경색 진단\n(말기만 / 심장질환 중 10% 보장)', recommended: 20000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수3', category: '수술비 (넓은범위)', name: '질병 N종 수술', recommended: 5000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수3', category: '수술비 (넓은범위)', name: '상해 N종 수술', recommended: 5000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수3', category: '수술비 (넓은범위)', name: '질병 수술', recommended: 300000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수3', category: '수술비 (넓은범위)', name: '상해 수술', recommended: 300000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '필수3', category: '배상책임', name: '일상배상책임', recommended: 100000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '입원일당', name: '질병 입원일당', recommended: 30000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '입원일당', name: '상해 입원일당', recommended: 30000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '간병비 지원', name: '질병 간병일당', recommended: 150000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '간병비 지원', name: '상해 간병일당', recommended: 150000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '후유 장애', name: '질병 후유장해', recommended: 30000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '후유 장애', name: '상해 후유장해', recommended: 100000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '사망', name: '질병 사망', recommended: 30000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '사망', name: '상해 사망', recommended: 30000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '운전자', name: '교통사고 처리지원금', recommended: 200000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '운전자', name: '교통사고 벌금(대인)', recommended: 30000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '운전자', name: '변호사 선임 비용', recommended: 50000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '운전자', name: '자동차 부상 치료비', recommended: 300000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '치매/재가급여', name: '치매 진단(중증)', recommended: 30000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '치매/재가급여', name: '장기요양(1~2급)', recommended: 30000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '치매/재가급여', name: '재가급여', recommended: 1000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '화재', name: '화재 배상', recommended: 2000000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '화재', name: '화재 벌금', recommended: 20000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '화재', name: '급배수누출손해', recommended: 10000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '주요치료비', name: '암주요치료비', recommended: 10000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '주요치료비', name: '뇌혈관주요치료비', recommended: 10000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '심혈관주요치료비', name: '심혈관주요치료비', recommended: 10000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '치과 치료', name: '치과 보존 치료', recommended: 400000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '치과 치료', name: '치과 보철 치료', recommended: 1000000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '골절/화상', name: '골절 진단', recommended: 300000, current: 0, productAmounts: {}, addedAmounts: {} },
+    { group: '선택', category: '골절/화상', name: '화상 진단', recommended: 300000, current: 0, productAmounts: {}, addedAmounts: {} },
+];
+
+const SELECTION_CATEGORIES = ['입원일당', '간병비 지원', '후유 장애', '사망', '운전자', '치매/재가급여', '화재', '주요치료비', '치과 치료', '골절/화상'];
+
+const PAGES = [
+    { id: 1, title: '고객 현황', icon: User },
+    { id: 0, title: '분석 기준', icon: BookOpen },
+    { id: 2, title: '정밀 분석', icon: Calculator },
+    { id: 3, title: '종합 리포트', icon: BarChart2 },
+    { id: 6, title: '분석 결과', icon: ClipboardList },
+    { id: 4, title: '보강 설계', icon: ShieldCheck },
+    { id: 5, title: '전후 비교', icon: TrendingUp },
+];
+
+// --- Helpers ---
+const formatNumber = (num: number | string | undefined): string => {
+    const n = Number(num);
+    return n ? Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",") : '0';
+};
+const calculateAge = (birth: string): number => {
+    if (!birth || birth.length < 4) return 0;
+    const year = parseInt(birth.substring(0, 4));
+    return new Date().getFullYear() - year;
+};
+const getStatus = (rec: number, curr: number) => {
+    if (curr === 0 || !curr) return { text: '없음', color: 'bg-rose-100 text-rose-600', percentage: 0 };
+    if (curr < rec) return { text: '부족', color: 'bg-amber-100 text-amber-600', percentage: Math.min(Math.round((curr / rec) * 100), 99) };
+    return { text: '충분', color: 'bg-emerald-100 text-emerald-600', percentage: 100 };
+};
+const calculateRowSpan = (data: AnalysisItem[], index: number, key: keyof AnalysisItem, groupKey: keyof AnalysisItem | null = null): number => {
+    const val = data[index][key];
+    const group = groupKey ? data[index][groupKey] : null;
+    if (index > 0 && data[index - 1][key] === val && (!groupKey || data[index - 1][groupKey] === group)) return 0;
+    let span = 1;
+    for (let i = index + 1; i < data.length; i++) {
+        if (data[i][key] === val && (!groupKey || data[i][groupKey] === group)) span++; else break;
+    }
+    return span;
+};
+const sanitizeForFirestore = (obj: any): any => {
+    if (obj === undefined) return null;
+    if (obj === null || typeof obj !== 'object') return obj;
+    if (Array.isArray(obj)) return obj.map(sanitizeForFirestore);
+    const newObj: any = {};
+    for (const key in obj) {
+        if (Object.prototype.hasOwnProperty.call(obj, key)) newObj[key] = sanitizeForFirestore(obj[key]);
+    }
+    return newObj;
+};
+const getColorSet = (groupType: string) => {
+    if (groupType === '필수1') return { current: 'bg-blue-600', recommended: 'bg-blue-100', text: 'text-blue-700' };
+    if (groupType === '필수2') return { current: 'bg-rose-500', recommended: 'bg-rose-100', text: 'text-rose-700' };
+    if (groupType === '필수3') return { current: 'bg-emerald-500', recommended: 'bg-emerald-100', text: 'text-emerald-700' };
+    if (groupType === '선택') return { current: 'bg-violet-500', recommended: 'bg-violet-100', text: 'text-violet-700' };
+    return { current: 'bg-amber-500', recommended: 'bg-amber-100', text: 'text-amber-700' };
+};
+
+const renderStyledText = (text: string) => {
+    if (!text) return null;
+    return text.split('\n').map((line, index) => {
+        const isEssential = line.includes('필수');
+        return (
+            <div key={index} className={`${isEssential ? 'bg-green-100 text-green-900 font-bold rounded px-2 py-1 inline-block w-full' : ''} min-h-[1.5rem] my-0.5 leading-relaxed whitespace-pre-wrap`}>
+                {line}
+            </div>
+        );
+    });
+};
+
+// --- Components ---
+const PageHeader: React.FC<{title: string, icon: any, children?: React.ReactNode, isMobile: boolean}> = ({title, icon: Icon, children, isMobile}) => (
+    <div className={`flex justify-between items-center border-b-4 border-slate-800 pb-4 mb-6 ${isMobile ? 'flex-col items-start gap-4' : ''}`}>
+        <h3 className={`font-black flex items-center ${isMobile ? 'text-2xl' : 'text-3xl'}`}><Icon className={`${isMobile ? 'w-8 h-8 mr-2' : 'w-10 h-10 mr-4'}`}/> {title}</h3>
+        {children}
+    </div>
+);
+
+const AutoResizingTextarea: React.FC<any> = ({ value, onChange, className, placeholder, style, readOnly }) => {
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
+    useEffect(() => {
+        if (textareaRef.current) {
+            textareaRef.current.style.height = 'auto';
+            textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`;
+        }
+    }, [value, readOnly]);
+    if (readOnly) return <div className={`${className} whitespace-pre-wrap break-keep`} style={style}>{value}</div>;
+    return <textarea ref={textareaRef} className={`${className} overflow-hidden bg-transparent outline-none focus:bg-yellow-50 transition-colors`} value={value} onChange={onChange} placeholder={placeholder} style={style} onInput={(e) => { const target = e.target as HTMLTextAreaElement; target.style.height = 'auto'; target.style.height = `${target.scrollHeight}px`; }} />;
+};
+
+const EditableInput: React.FC<any> = ({ value, onChange, type = "text", className, placeholder, exportMode, readOnly }) => {
+    if (exportMode !== 'none' || readOnly) return <div className={`w-full h-full flex items-center justify-center break-keep text-center py-1 px-1 leading-normal ${className}`}>{value || '-'}</div>;
+    return <input type={type} className={`w-full bg-transparent outline-none transition-colors focus:bg-yellow-50 py-1 text-center ${className}`} value={value} onChange={onChange} placeholder={placeholder} />;
+};
+
+const EditableSelect: React.FC<any> = ({ value, onChange, options, className, exportMode, readOnly }) => {
+    if (exportMode !== 'none' || readOnly) return <div className={`w-full h-full flex items-center justify-center break-keep text-center py-1 px-1 leading-normal ${className}`}>{value}</div>;
+    return <select className={`w-full bg-transparent outline-none transition-colors focus:bg-yellow-50 py-1 text-center ${className}`} value={value} onChange={onChange}>{options.map((opt: string) => <option key={opt} value={opt}>{opt}</option>)}</select>;
+};
+
+const HorizontalComparisonBarChart: React.FC<any> = ({ label, current, recommended, groupType, isMobile }) => {
+    const max = Math.max(current, recommended) * 1.2 || 10000;
+    const [cPct, rPct] = [(current / max) * 100, (recommended / max) * 100];
+    const colorSet = getColorSet(groupType);
+    const status = getStatus(recommended, current);
+    return (
+        <div className="flex items-center w-full mb-1">
+            <div className={`w-4/12 text-left font-bold text-slate-700 pr-2 ${isMobile ? 'text-xs' : 'text-sm'} whitespace-pre-line leading-tight`}>{label}</div>
+            <div className={`${isMobile ? 'w-2/12' : 'w-1/12'}`}><span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${status.color}`}>{status.text}</span></div>
+            <div className={`${isMobile ? 'w-6/12' : 'w-7/12'} relative h-6 bg-slate-50 rounded-full overflow-hidden border border-slate-200`}>
+                <div className={`absolute h-full ${colorSet.recommended} transition-all duration-700`} style={{ width: `${Math.min(rPct, 100)}%` }} />
+                <div className={`absolute h-full ${colorSet.current} shadow-md rounded-r-full transition-all duration-700`} style={{ width: `${Math.min(cPct, 100)}%` }} />
+                <div className="absolute inset-0 flex items-center justify-between px-3 text-[10px] font-bold z-10 pointer-events-none"><span className="text-white drop-shadow-md">{formatNumber(current / 10000)}만</span><span className={`${colorSet.text} opacity-80`}>/{formatNumber(recommended / 10000)}만</span></div>
+            </div>
+        </div>
+    );
+};
+
+const SimpleHorizontalBarChart: React.FC<any> = ({ data, unit = '원' }) => {
+    const maxValue = Math.max(...data.map((d: { value: number }) => d.value)) * 1.2 || 1;
+    return (
+        <div className="w-full bg-slate-50 rounded-xl p-4 md:p-6 border border-slate-100 flex flex-col gap-4">
+            {data.map((d: { value: number, color: string, label: string }, i: number) => (
+                <div key={i} className="w-full">
+                    <div className="flex justify-between text-sm font-bold text-slate-600 mb-1"><span>{d.label}</span><span className="text-slate-800">{d.value > 0 ? formatNumber(d.value) + unit : '0'}</span></div>
+                    <div className="w-full h-6 bg-slate-200 rounded-full overflow-hidden"><div className={`h-full rounded-full transition-all duration-1000 shadow-sm ${d.color}`} style={{ width: `${(d.value / maxValue) * 100}%` }} /></div>
+                </div>
+            ))}
+        </div>
+    );
+};
+
+const BeforeAfterComparisonBar: React.FC<any> = ({ label, before, after, recommended, groupType, isMobile }) => {
+    const maxValue = Math.max(before, after, recommended) * 1.2 || 1;
+    const beforePct = (before / maxValue) * 100;
+    const afterPct = (after / maxValue) * 100;
+    let unit = '원'; let div = 1;
+    if (recommended >= 1e8) { div = 1e8; unit = '억'; } else if (recommended >= 1e4) { div = 1e4; unit = '만'; }
+    const formattedBefore = before > 0 ? `${formatNumber(before / div)}${unit}` : '-';
+    const formattedAfter = after > 0 ? `${formatNumber(after / div)}${unit}` : '-';
+    const formattedRecommended = `${formatNumber(recommended / div)}${unit}`;
+    const colorSet = getColorSet(groupType);
+    const status = after >= recommended ? { text: '보완완료', color: 'bg-emerald-100 text-emerald-700', icon: Check } : { text: '부족', color: 'bg-rose-100 text-rose-700', icon: AlertTriangle };
+    const containerClass = isMobile ? "flex flex-col w-full py-3 px-4 bg-white rounded-xl border-2 border-slate-100 shadow-sm gap-3" : "flex items-center w-full py-2 px-4 bg-white rounded-xl border-2 border-slate-100 shadow-sm hover:shadow-md transition-shadow";
+
+    return (
+        <div className={containerClass}>
+            <div className={`${isMobile ? 'w-full text-center mb-1' : 'w-1/4 pr-4'} font-extrabold text-slate-700 text-sm whitespace-pre-line leading-tight`}>{label}</div>
+            <div className={`${isMobile ? 'w-full' : 'w-2/4 border-l border-slate-100 pl-6'} flex flex-col gap-1 py-1`}>
+                <div className="flex items-center"><span className="w-16 text-xs font-bold text-slate-400 uppercase tracking-wider">Before</span><div className="flex-1 h-3 bg-slate-100 rounded-full overflow-hidden relative"><div className="h-full bg-slate-400 rounded-full transition-all duration-1000" style={{ width: `${beforePct}%` }}></div></div><span className="w-20 text-right font-bold text-slate-500 ml-2 text-sm">{formattedBefore}</span></div>
+                <div className="flex items-center relative"><span className={`w-16 text-xs font-black uppercase tracking-wider ${colorSet.text}`}>After</span><div className="flex-1 h-4 bg-slate-100 rounded-full overflow-hidden relative shadow-inner"><div className={`h-full rounded-full shadow-sm transition-all duration-1000 ${colorSet.current}`} style={{ width: `${afterPct}%` }}></div></div><span className={`w-20 text-right font-black ml-2 text-lg ${colorSet.text}`}>{formattedAfter}</span>{!isMobile && after > before && <ArrowUpCircle className={`w-5 h-5 absolute -left-7 ${colorSet.text} animate-bounce-slow`}/>}</div>
+            </div>
+            <div className={`${isMobile ? 'w-full flex justify-between items-center' : 'w-1/4 flex flex-col items-end pl-6 border-l border-slate-100'} py-1`}>
+                <div className={`px-3 py-1.5 rounded-full text-xs font-black flex items-center shadow-sm ${status.color}`}>{React.createElement(status.icon, { className: "w-3 h-3 mr-1" })}{status.text}</div>
+                <div className={`text-xs font-bold text-slate-500 bg-slate-100 px-3 py-1 rounded-lg ${isMobile ? '' : 'mt-2'}`}>권장: <span className="font-black text-slate-700">{formattedRecommended}</span></div>
+            </div>
+        </div>
+    );
+};
+
+const CustomModal: React.FC<any> = ({ title, message, onConfirm }) => (
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[100] backdrop-blur-sm animate-fadeIn p-4">
+        <div className="bg-white w-full max-w-sm p-6 rounded-2xl shadow-2xl transform transition-all scale-100">
+            <div className="flex items-center mb-4"><AlertTriangle className="w-6 h-6 mr-2 text-rose-500"/><h3 className="text-xl font-bold text-slate-800">{title}</h3></div>
+            <p className="text-slate-600 mb-6">{message}</p>
+            <div className="flex justify-end"><button onClick={onConfirm} className="bg-rose-600 text-white font-bold px-6 py-2 rounded-xl hover:bg-rose-700 transition-colors">확인</button></div>
+        </div>
+    </div>
+);
+
+const SettingsModal: React.FC<any> = ({ show, onClose, authorName, setAuthorName, styleConfig, setStyleConfig }) => {
+    if (!show) return null;
+    return (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-xl w-full max-w-sm p-6 shadow-2xl space-y-6">
+                <div className="flex justify-between items-center border-b pb-2"><h3 className="font-bold text-lg">설정</h3><button onClick={onClose}><X/></button></div>
+                <div className="flex justify-between items-center"><span className="text-sm font-bold text-slate-500">작성자</span><input className="border rounded p-1 w-32 text-right" value={authorName} onChange={e => setAuthorName(e.target.value)}/></div>
+                <div className="flex justify-between items-center"><span className="text-sm font-bold text-slate-500">가로 정렬</span><div className="flex gap-1">{[{v:'left',i:AlignLeft},{v:'center',i:AlignCenter},{v:'right',i:AlignRight}].map(o=><button key={o.v} onClick={()=>setStyleConfig({...styleConfig,alignH:o.v})} className={`p-2 rounded ${styleConfig.alignH===o.v?'bg-blue-100 text-blue-600':'bg-gray-100'}`}><o.i size={16}/></button>)}</div></div>
+                <div className="flex justify-between items-center"><span className="text-sm font-bold text-slate-500">세로 정렬</span><div className="flex gap-1">{[{v:'top',i:ArrowUpFromLine},{v:'middle',i:ArrowRight},{v:'bottom',i:ArrowUpFromLine}].map(o=><button key={o.v} onClick={()=>setStyleConfig({...styleConfig,alignV:o.v})} className={`p-2 rounded ${styleConfig.alignV===o.v?'bg-blue-100 text-blue-600':'bg-gray-100'}`}><o.i size={16} className={o.v==='bottom'?'rotate-180':''}/></button>)}</div></div>
+                <div className="flex justify-between items-center"><span className="text-sm font-bold text-slate-500">폰트 크기</span><div className="flex gap-1">{[13,16,20,25].map(s=><button key={s} onClick={()=>setStyleConfig({...styleConfig,size:s})} className={`w-8 h-8 rounded text-xs font-bold ${styleConfig.size===s?'bg-blue-600 text-white':'bg-gray-100'}`}>{s}</button>)}</div></div>
+            </div>
+        </div>
+    );
+};
+
+const InitialModal: React.FC<any> = ({ show, onClose, initForm, setInitForm, handleInitSubmit }) => {
+    if (!show) return null;
+    return (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[100] backdrop-blur-sm animate-fadeIn p-4">
+            <div className="bg-white w-full max-w-md p-8 rounded-3xl shadow-2xl transform transition-all scale-100">
+                <div className="flex justify-between items-center mb-6"><h3 className="text-2xl font-black text-slate-800">📋 신규 리포트</h3><button onClick={onClose}><X/></button></div>
+                <div className="space-y-5">
+                    <div><label className="block text-sm font-bold text-slate-500 mb-1">고객명</label><input className="w-full bg-slate-50 border p-3 rounded-xl" value={initForm.name} onChange={e => setInitForm({...initForm, name: e.target.value})} autoFocus /></div>
+                    <div><label className="block text-sm font-bold text-slate-500 mb-1">생년월일 (YYYYMMDD)</label><input className="w-full bg-slate-50 border p-3 rounded-xl" maxLength={8} value={initForm.birth} onChange={e => setInitForm({...initForm, birth: e.target.value})} /></div>
+                    <div><label className="block text-sm font-bold text-slate-500 mb-1">성별</label><div className="flex gap-2">{['남', '여'].map(g => <button key={g} onClick={() => setInitForm({...initForm, gender: g})} className={`flex-1 p-3 rounded-xl font-bold border ${initForm.gender === g ? 'bg-blue-600 text-white' : 'bg-white'}`}>{g}</button>)}</div></div>
+                    <button onClick={handleInitSubmit} className="w-full bg-[#3C1E1E] text-[#FEE500] font-black text-lg py-4 rounded-xl shadow-lg mt-2">분석 시작하기</button>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+const AdminPanel: React.FC<any> = ({ users, onApprove, onReject, onDelete, onClose, onChangePassword, adminPassword }) => {
+    const [newPassword, setNewPassword] = useState('');
+    const [tab, setTab] = useState<'users' | 'password'>('users');
+    return (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-[200] backdrop-blur-md p-4">
+            <div className="bg-white w-full max-w-4xl p-4 md:p-8 rounded-3xl shadow-2xl h-[85vh] flex flex-col">
+                <div className="flex justify-between items-center mb-6 pb-4 border-b">
+                    <h3 className="text-xl md:text-2xl font-black text-slate-800 flex items-center"><Shield className="w-6 h-6 md:w-8 md:h-8 mr-2 md:mr-3 text-indigo-600"/> 관리자 모드</h3><button onClick={onClose}><X className="w-6 h-6 hover:text-rose-500"/></button>
+                </div>
+                <div className="flex gap-2 md:gap-4 mb-6 overflow-x-auto pb-2">
+                    <button onClick={() => setTab('users')} className={`px-4 py-2 rounded-lg font-bold flex items-center whitespace-nowrap ${tab === 'users' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'}`}><Users className="w-4 h-4 mr-2"/> 사용자 승인 관리</button>
+                    <button onClick={() => setTab('password')} className={`px-4 py-2 rounded-lg font-bold flex items-center whitespace-nowrap ${tab === 'password' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'}`}><Key className="w-4 h-4 mr-2"/> 비밀번호 변경</button>
+                </div>
+                <div className="flex-1 overflow-auto">
+                    {tab === 'users' ? (
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-left min-w-[600px]">
+                                <thead className="bg-slate-100 text-slate-600 text-sm font-bold"><tr><th className="p-3">이름</th><th className="p-3">신청일시</th><th className="p-3 text-center">상태</th><th className="p-3 text-right">관리</th></tr></thead>
+                                <tbody>
+                                    {users.map((u: UserRegistration) => (
+                                        <tr key={u.uid} className="border-b hover:bg-slate-50">
+                                            <td className="p-3 font-bold">{u.name}</td><td className="p-3 text-sm text-slate-500">{new Date(u.requestedAt).toLocaleString()}</td>
+                                            <td className="p-3 text-center"><span className={`px-2 py-1 rounded-full text-xs font-bold ${u.status === 'approved' ? 'bg-green-100 text-green-700' : u.status === 'rejected' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>{u.status === 'approved' ? '승인됨' : u.status === 'rejected' ? '거절됨' : '대기중'}</span></td>
+                                            <td className="p-3 flex justify-end gap-2">{u.status !== 'approved' && <button onClick={() => onApprove(u.uid)} className="px-3 py-1 bg-green-600 text-white rounded-lg text-sm font-bold hover:bg-green-700">승인</button>}{u.status !== 'rejected' && <button onClick={() => onReject(u.uid)} className="px-3 py-1 bg-rose-600 text-white rounded-lg text-sm font-bold hover:bg-rose-700">거절</button>}<button onClick={() => onDelete(u.uid)} className="p-1 text-slate-400 hover:text-red-600"><Trash2 className="w-5 h-5"/></button></td>
+                                        </tr>
+                                    ))}
+                                    {users.length === 0 && <tr><td colSpan={4} className="p-10 text-center text-slate-400">신청 내역이 없습니다.</td></tr>}
+                                </tbody>
+                            </table>
+                        </div>
+                    ) : (
+                        <div className="flex flex-col items-center justify-center h-full gap-4">
+                            <div className="bg-slate-50 p-8 rounded-2xl border flex flex-col items-center gap-4 w-full max-w-sm">
+                                <Key className="w-12 h-12 text-indigo-300"/>
+                                <h4 className="font-bold text-lg text-slate-700">관리자 비밀번호 변경</h4>
+                                <input className="w-full p-3 border rounded-xl" type="password" placeholder="새로운 비밀번호" value={newPassword} onChange={e => setNewPassword(e.target.value)} />
+                                <button onClick={() => { onChangePassword(newPassword); setNewPassword(''); }} className="w-full bg-indigo-600 text-white py-3 rounded-xl font-bold hover:bg-indigo-700">변경 저장</button>
+                                <div className="text-xs text-slate-500 mt-2">* 현재 비밀번호: {adminPassword}</div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+};
+
+// --- MAIN APP ---
+export default function App() {
+    const [user, setUser] = useState<FirebaseUser | null>(null);
+    const [isAuthReady, setIsAuthReady] = useState(false);
+    const [activePageId, setActivePageId] = useState<number>(1); 
+    const [exportMode, setExportMode] = useState<'none' | 'current' | 'all'>('none');
+    const [viewMode, setViewMode] = useState<'pc' | 'mobile'>('pc'); 
+    const [showSettings, setShowSettings] = useState<boolean>(false);
+    const [isSaving, setIsSaving] = useState<boolean>(false);
+    const [saveMessage, setSaveMessage] = useState<string>('');
+    const [currentReportId, setCurrentReportId] = useState<string | null>(null);
+    const [allReports, setAllReports] = useState<DocumentData[]>([]);
+    const [showInitModal, setShowInitModal] = useState<boolean>(false);
+    const [initForm, setInitForm] = useState({ name: '', birth: '', gender: '남' });
+    const [registrationStatus, setRegistrationStatus] = useState<'none' | 'pending' | 'approved' | 'rejected'>('loading'); 
+    const [userName, setUserName] = useState('');
+    const [regNameInput, setRegNameInput] = useState('');
+    const [regPasswordInput, setRegPasswordInput] = useState(''); 
+    const [userLoginPasswordInput, setUserLoginPasswordInput] = useState(''); 
+    const [isUserLoggedIn, setIsUserLoggedIn] = useState(false); 
+    const [storedUserPassword, setStoredUserPassword] = useState('');
+    const [isAdminMode, setIsAdminMode] = useState(false);
+    const [showAdminLogin, setShowAdminLogin] = useState(false);
+    const [adminPasswordInput, setAdminPasswordInput] = useState('');
+    const [adminPassword, setAdminPassword] = useState('didtjs0330*'); 
+    const [pendingUsers, setPendingUsers] = useState<UserRegistration[]>([]);
+    const [clientInfo, setClientInfo] = useState<ClientInfo>({ name: '', gender: '남', birthDate: '', age: 0, totalPremium: 0 });
+    const [insuranceList, setInsuranceList] = useState<InsuranceItem[]>([{ id: Date.now(), company: '현대해상', product: '퍼펙트플러스종합보험', joinDate: '2024-05-12', insuredPerson: '20년납 100세만기', type: '비갱신', premium: 36440, opinion: '유지사용', additionalComment: '' }]);
+    const [proposedList, setProposedList] = useState<ProposedItem[]>([{ id: Date.now(), company: '', product: '', type: '비갱신', term: '', premium: 0, memo: '' }]);
+    const [analysisData, setAnalysisData] = useState<AnalysisItem[]>(initialAnalysisItems);
+    const [refDiagnosis, setRefDiagnosis] = useState<RefDiagnosis[]>(INITIAL_REF_DIAGNOSIS);
+    const [guideText, setGuideText] = useState<GuideText>(INITIAL_GUIDE_TEXT);
+    const [totAnalysis, setTotAnalysis] = useState<{ content: string }>({ content: '' });
+    const [proposalComment, setProposalComment] = useState<string>('');
+    const [expertOpinionComment, setExpertOpinionComment] = useState<string>('');
+    const [essentialAnalysisText, setEssentialAnalysisText] = useState<string>(''); 
+    const [optionalAnalysisText, setOptionalAnalysisText] = useState<string>('');
+    const [diagnosisComment, setDiagnosisComment] = useState<string>(''); 
+    const [simulationSelectionCats, setSimulationSelectionCats] = useState<string[]>([]);
+    const [showSimulationFilter, setShowSimulationFilter] = useState<boolean>(false);
+    const [authorName, setAuthorName] = useState<string>('상담사 김양선 TM');
+    const [styleConfig, setStyleConfig] = useState<any>({ font: 'font-sans', scale: 1, alignH: 'center', alignV: 'middle', size: 16, weight: 'normal', color: '#1e293b', inputAlignH: 'center', inputAlignV: 'middle' });
+    const [visibleSelectionCats, setVisibleSelectionCats] = useState<string[]>([]);
+    const [selectedStandard, setSelectedStandard] = useState<string>('auto');
+    const [showSelectionFilter, setShowSelectionFilter] = useState<boolean>(false);
+    const [modal, setModal] = useState<{ show: boolean, title: string, message: string }>({ show: false, title: '', message: '' });
+    const [page2Headers, setPage2Headers] = useState<string[]>(['구분','대분류','보장항목','권장(만)','기존(만)','상태','차이']);
+    const [page2RowLabels, setPage2RowLabels] = useState<string[]>(['', '', '']); 
+    const [isEditMode, setIsEditMode] = useState<boolean>(false); 
+    const [isReportListOpen, setIsReportListOpen] = useState(false);
+    const [showProductDetails, setShowProductDetails] = useState<boolean>(false);
+    const [isExpertOpinionOpen, setIsExpertOpinionOpen] = useState(true);
+    const [reportAnalysis, setReportAnalysis] = useState<any>(null);
+
+    // Folding States for Page 6
+    const [foldEssential, setFoldEssential] = useState(false);
+    const [foldOptional, setFoldOptional] = useState(false);
+    const [foldProduct, setFoldProduct] = useState(false);
+
+    const toggleSelectionCat = (cat: string) => { setVisibleSelectionCats(prev => prev.includes(cat) ? prev.filter(c => c !== cat) : [...prev, cat]); };
+    const toggleSimulationCat = (cat: string) => { setSimulationSelectionCats(prev => prev.includes(cat) ? prev.filter(c => c !== cat) : [...prev, cat]); };
+    const handleValueChange = (setter: any, field: string, val: any) => setter((prev: any) => ({ ...prev, [field]: val }));
+    const handleListChange = (setter: any, id: number, field: string, val: any) => setter((prev: any[]) => prev.map(item => item.id === id ? { ...item, [field]: val } : item));
+    const handleAmountChange = (idx: number, id: string | number, val: string, type: 'current' | 'added') => {
+        setAnalysisData(prev => {
+            const newData = [...prev];
+            const target: Record<string | number, number> = type === 'current' ? newData[idx].productAmounts : newData[idx].addedAmounts;
+            target[id] = Number(val) * 10000;
+            if (type === 'current') newData[idx].current = Object.values(target).reduce((a, b) => a + b, 0);
+            return newData;
+        });
+    };
+    const handleAnalysisItemChange = (index: number, field: keyof AnalysisItem, val: string) => { setAnalysisData(prev => { const newData = [...prev]; newData[index][field] = val as any; return newData; }); };
+
+    const generateEssentialAnalysis = () => {
+        const essentialItems = analysisData.filter(d => ['필수1', '필수2', '필수3'].includes(d.group));
+        let text = "";
+        const groups = ['필수1', '필수2', '필수3'];
+        const groupNames: Record<string, string> = { '필수1': '실손/의료비', '필수2': '3대 진단비', '필수3': '수술비/배상' };
+
+        groups.forEach(g => {
+            const items = essentialItems.filter(i => i.group === g);
+            if (items.length > 0) {
+                text += `[${groupNames[g]}]\n`;
+                items.forEach(item => {
+                    const status = getStatus(item.recommended, item.current);
+                    const currStr = item.current === 0 ? '0' : formatNumber(item.current / 10000) + '만';
+                    const recStr = formatNumber(item.recommended / 10000) + '만';
+                    text += `◾ ${item.name.replace(/\n/g, ' ')} : 보유 ${currStr} / 권장 ${recStr} → [${status.text}]\n`;
+                });
+                text += "\n";
+            }
+        });
+        setEssentialAnalysisText(text);
+    };
+
+    const generateOptionalAnalysis = () => {
+        const optionalItems = analysisData.filter(d => d.group === '선택');
+        const relevantOptionalItems = optionalItems.filter(d => d.current > 0 || simulationSelectionCats.includes(d.category));
+        let text = "";
+        if (relevantOptionalItems.length === 0) { text = "선택된 특약이 없습니다."; } else {
+            const categories = Array.from(new Set(relevantOptionalItems.map(i => i.category)));
+            categories.forEach(cat => {
+                const items = relevantOptionalItems.filter(i => i.category === cat);
+                text += `[${cat}]\n`;
+                items.forEach(item => {
+                    const status = getStatus(item.recommended, item.current);
+                    const currStr = item.current === 0 ? '0' : formatNumber(item.current / 10000) + '만';
+                    const recStr = formatNumber(item.recommended / 10000) + '만';
+                    text += `◾ ${item.name.replace(/\n/g, ' ')} : 보유 ${currStr} / 권장 ${recStr} → [${status.text}]\n`;
+                });
+                text += "\n";
+            });
+        }
+        setOptionalAnalysisText(text);
+    };
+
+    const generateProductAnalysis = () => { 
+        let text = "";
+        insuranceList.forEach(item => {
+             const coveredCategories = new Set<string>();
+             analysisData.forEach(d => {
+                 if (d.productAmounts?.[item.id] > 0) {
+                     if (d.category.includes('암')) coveredCategories.add('암');
+                     else if (d.category.includes('뇌')) coveredCategories.add('뇌');
+                     else if (d.category.includes('심')) coveredCategories.add('심');
+                     else if (d.category.includes('수술')) coveredCategories.add('수술');
+                     else if (d.category.includes('실손')) coveredCategories.add('실손');
+                     else if (d.category.includes('입원')) coveredCategories.add('입원');
+                     else if (d.category.includes('후유')) coveredCategories.add('후유장해');
+                     else if (d.category.includes('사망')) coveredCategories.add('사망');
+                     else if (d.category.includes('운전자')) coveredCategories.add('운전자');
+                     else if (d.category.includes('치매')) coveredCategories.add('치매');
+                     else if (d.category.includes('화재')) coveredCategories.add('화재');
+                     else if (d.category.includes('배상')) coveredCategories.add('배상책임');
+                     else coveredCategories.add('기타');
+                 }
+             });
+             const mainCoverage = Array.from(coveredCategories).join('/');
+             let comment = "";
+             if (item.type === '비갱신' && item.opinion === '유지사용') comment = "✅ 비갱신형 알짜 보험으로 노후까지 끝까지 지켜야 할 자산입니다.";
+             else if (item.type === '갱신형') comment = "⚠️ 갱신형 구조입니다. 향후 보험료가 400% 이상 폭등하여 유지가 어려워질 수 있으니 주의가 필요합니다.";
+             else if (item.opinion === '재정비' || item.opinion === '불필요해지') comment = "✂️ 보장 분석 결과 보험료 대비 효율이 낮아 다이어트가 강력 권장됩니다.";
+             else comment = "📝 현재 가계 상황과 보장 구성을 재확인하시기 바랍니다.";
+
+             text += `◾ [${item.opinion}] ${item.company} - ${item.product}\n`;
+             text += `   - 주요보장: ${mainCoverage || '(등록된 보장 없음)'}\n`;
+             text += `   - 진단: ${comment}\n\n`;
+        });
+        setExpertOpinionComment(text);
+    };
+
+    const handleAnalyzeReport = () => {
+        const renewalList = insuranceList.filter(i => i.type === '갱신형');
+        const renewalRatio = insuranceList.length > 0 ? (renewalList.length / insuranceList.length) * 100 : 0;
+        const changeList = insuranceList.filter(i => ['재정비', '불필요해지', '전환실비'].includes(i.opinion));
+        const keepList = insuranceList.filter(i => i.opinion === '유지사용');
+        const keepPremium = keepList.reduce((acc, cur) => acc + Number(cur.premium), 0);
+        const changePremium = changeList.reduce((acc, cur) => acc + Number(cur.premium), 0);
+
+        let mainDiagnosis = "";
+        if (changePremium > keepPremium) mainDiagnosis = `"월 ${formatNumber(clientInfo.totalPremium)}원 중 절반 이상인 ${formatNumber(changePremium)}원이 '거품(비용)'입니다. 대대적인 정비가 필요합니다."`;
+        else if (renewalRatio >= 40) mainDiagnosis = `"보장 금액은 든든해 보이지만, 갱신형 비중이 높아 미래에 보험료 폭탄이 우려되는 '시한폭탄형' 구성입니다."`;
+        else mainDiagnosis = `"월 ${formatNumber(clientInfo.totalPremium)}원 중 ${formatNumber(keepPremium)}원은 소중한 '자산'이라 훌륭하지만, 나머지 ${formatNumber(changePremium)}원은 효율성을 위해 다이어트가 필요합니다."`;
+
+        const diagnosis = refDiagnosis.find(r => clientInfo.age >= r.ageMin && clientInfo.age <= r.ageMax) || refDiagnosis[0];
+
+        // Core Summary Generation
+        const coreSummaries = analysisData.filter(d => ['필수1', '필수2', '필수3'].includes(d.group)).map(d => ({
+            name: d.name.split('\n')[0],
+            status: getStatus(d.recommended, d.current).text,
+            current: d.current / 10000,
+            recommended: d.recommended / 10000
+        }));
+
+        setReportAnalysis({
+            renewalRatio, changeList, keepList,
+            keepPremium, changePremium, mainDiagnosis,
+            totalPremium: clientInfo.totalPremium, diagnosis, coreSummaries
+        });
+    };
+
+    const handleExportImage = async (mode: 'current' | 'all') => {
+        setExportMode(mode); setShowSettings(false); setShowSelectionFilter(false);
+        const el = document.getElementById('report-container');
+        if (!el || typeof window.html2canvas === 'undefined') { setModal({ show: true, title: '오류', message: 'html2canvas 로드 실패' }); setExportMode('none'); return; }
+        const [oz, ow, oh] = [el.style.zoom, el.style.width, el.style.height];
+        el.classList.add('report-export-mode'); Object.assign(el.style, { zoom: 1, width: '1280px', height: 'auto', transform: 'none' });
+        window.scrollTo(0, 0);
+        setTimeout(async () => {
+            try {
+                const currentPage = PAGES.find(p => p.id === activePageId);
+                const pageTitle = currentPage ? currentPage.title.replace(/\s+/g, '') : '리포트';
+                const fileName = mode === 'all' ? `${clientInfo.name}님_전체리포트.png` : `${clientInfo.name}님_${pageTitle}.png`;
+                const canvas = await window.html2canvas(el, { scale: 2, useCORS: true });
+                const link = document.createElement('a'); link.href = canvas.toDataURL("image/png"); link.download = fileName; link.click();
+            } catch (e) { console.error(e); setModal({ show: true, title: '실패', message: '캡처 중 오류 발생' }); }
+            el.classList.remove('report-export-mode'); Object.assign(el.style, { zoom: oz, width: ow, height: oh }); setExportMode('none');
+        }, 800);
+    };
+
+    const handleSave = async () => {
+        if (!user || !clientInfo.name) { setSaveMessage(user ? '이름 입력 필요' : '인증되지 않음'); setTimeout(() => setSaveMessage(''), 3000); return; }
+        setIsSaving(true);
+        try {
+            const rawData = { 
+                clientInfo, insuranceList, proposedList, analysisData, totAnalysis, 
+                expertOpinionComment, essentialAnalysisText, optionalAnalysisText, simulationSelectionCats, visibleSelectionCats, 
+                styleConfig, authorName, refDiagnosis, guideText, page2Headers, page2RowLabels,
+                reportAnalysis, lastUpdated: new Date().toISOString() 
+            };
+            const data = sanitizeForFirestore(rawData);
+            const docId = currentReportId || `${clientInfo.name}-${Date.now()}`;
+            await setDoc(doc(db, 'artifacts', appId, 'users', user.uid, 'insurance_reports', docId), data, { merge: true });
+            setCurrentReportId(docId); setSaveMessage('저장 완료'); loadAllReportsFn(user);
+        } catch (e) { console.error(e); setSaveMessage('저장 실패'); }
+        setIsSaving(false); setTimeout(() => setSaveMessage(''), 3000);
+    };
+
+    const loadAllReportsFn = useCallback(async (currentUser: FirebaseUser) => {
+        if (!currentUser) return;
+        try {
+            const snap = await getDocs(collection(db, 'artifacts', appId, 'users', currentUser.uid, 'insurance_reports'));
+            setAllReports(snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => new Date(b.lastUpdated).getTime() - new Date(a.lastUpdated).getTime()));
+        } catch (e) { console.error(e); }
+    }, []);
+
+    const loadReportData = (data: DocumentData, id: string) => {
+        setClientInfo(data.clientInfo); setInsuranceList(data.insuranceList); setProposedList(data.proposedList);
+        setAnalysisData(data.analysisData); setTotAnalysis(data.totAnalysis);
+        setExpertOpinionComment(data.expertOpinionComment); 
+        setEssentialAnalysisText(data.essentialAnalysisText || '');
+        setOptionalAnalysisText(data.optionalAnalysisText || '');
+        setSimulationSelectionCats(data.simulationSelectionCats || []); setVisibleSelectionCats(data.visibleSelectionCats || []); setStyleConfig(data.styleConfig); setAuthorName(data.authorName);
+        if(data.refDiagnosis) setRefDiagnosis(data.refDiagnosis);
+        if(data.guideText) setGuideText(data.guideText);
+        if(data.page2Headers) setPage2Headers(data.page2Headers);
+        if(data.page2RowLabels) setPage2RowLabels(data.page2RowLabels);
+        if(data.reportAnalysis) setReportAnalysis(data.reportAnalysis);
+        setCurrentReportId(id); setActivePageId(1);
+    };
+
+    const handleInitSubmit = () => {
+        if (!initForm.name) { setModal({ show: true, title: '필수 입력 항목', message: '고객명을 입력해 주세요.' }); return; }
+        if (!initForm.birth || initForm.birth.length !== 8) { setModal({ show: true, title: '필수 입력 항목', message: '생년월일 8자리(YYYYMMDD)를 정확히 입력해 주세요.' }); return; }
+        let fb = `${initForm.birth.substring(0, 4)}-${initForm.birth.substring(4, 6)}-${initForm.birth.substring(6, 8)}`;
+        setClientInfo({ name: initForm.name, gender: initForm.gender as ClientInfo['gender'], birthDate: fb, age: calculateAge(fb), totalPremium: 0 });
+        setInsuranceList([{ id: Date.now(), company: '현대해상', product: '퍼펙트플러스종합보험', joinDate: '2024-05-12', insuredPerson: '20년납 100세만기', type: '비갱신', premium: 36440, opinion: '유지사용', additionalComment: '' }]);
+        setProposedList([{ id: Date.now(), company: '', product: '', type: '비갱신', term: '', premium: 0, memo: '' }]);
+        setAnalysisData(initialAnalysisItems.map(item => ({ ...item, current: 0, productAmounts: {}, addedAmounts: {} })));
+        setTotAnalysis({ content: '' }); setExpertOpinionComment(''); setEssentialAnalysisText(''); setOptionalAnalysisText(''); setSimulationSelectionCats([]); setVisibleSelectionCats([]);
+        setReportAnalysis(null); setCurrentReportId(null); setShowInitModal(false); setActivePageId(1);
+    };
+
+    const handleRequestApproval = async () => {
+        if (!user || !regNameInput || !regPasswordInput) { setModal({ show: true, title: '필수 입력', message: '이름과 비밀번호를 모두 입력해주세요.' }); return; }
+        try { await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'user_registrations', user.uid), { uid: user.uid, name: regNameInput, password: regPasswordInput, status: 'pending', requestedAt: new Date().toISOString() }); setRegistrationStatus('pending'); setUserName(regNameInput); } catch (e) { console.error(e); setModal({ show: true, title: '오류', message: '요청 실패' }); }
+    };
+
+    const handleUserLogin = () => { if (userLoginPasswordInput === storedUserPassword) { setIsUserLoggedIn(true); setUserLoginPasswordInput(''); } else { setModal({ show: true, title: '오류', message: '비밀번호가 일치하지 않습니다.' }); } };
+    const handleAdminLogin = async () => {
+        let currentAdminPwd = adminPassword;
+        try { const snap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'admin_config', 'settings')); if (snap.exists() && snap.data().password) { currentAdminPwd = snap.data().password; setAdminPassword(currentAdminPwd); } } catch (e) { console.log('Admin config fetch failed'); }
+        if (adminPasswordInput === currentAdminPwd) { setIsAdminMode(true); setShowAdminLogin(false); setAdminPasswordInput(''); try { const snap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'user_registrations')); setPendingUsers(snap.docs.map(d => d.data() as UserRegistration).sort((a,b) => new Date(b.requestedAt).getTime() - new Date(a.requestedAt).getTime())); } catch (e) { console.error(e); } } else { setModal({ show: true, title: '오류', message: '비밀번호가 일치하지 않습니다.' }); }
+    };
+    const handleAdminAction = async (targetUid: string, action: 'approved' | 'rejected' | 'delete') => { try { const ref = doc(db, 'artifacts', appId, 'public', 'data', 'user_registrations', targetUid); if (action === 'delete') { await deleteDoc(ref); setPendingUsers(prev => prev.filter(u => u.uid !== targetUid)); } else { await setDoc(ref, { status: action }, { merge: true }); setPendingUsers(prev => prev.map(u => u.uid === targetUid ? { ...u, status: action } : u)); } } catch (e) { console.error(e); } };
+    const handleAdminPasswordChange = async (newPwd: string) => { setAdminPassword(newPwd); await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'admin_config', 'settings'), { password: newPwd }, { merge: true }); setModal({ show: true, title: '성공', message: '관리자 비밀번호가 변경되었습니다.' }); };
+
+    useEffect(() => { if (!document.getElementById('html2canvas-script')) { const script = document.createElement('script'); script.src = "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"; script.id = 'html2canvas-script'; document.body.appendChild(script); } const initAuth = async () => { try { if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) await signInWithCustomToken(auth, __initial_auth_token); else await signInAnonymously(auth); } catch (e) { await signInAnonymously(auth); } }; initAuth(); const unsubscribe = onAuthStateChanged(auth, (u) => { setUser(u); setIsAuthReady(true); }); return () => unsubscribe(); }, []);
+    useEffect(() => { if (!user) return; loadAllReportsFn(user); const unsubReg = onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'user_registrations', user.uid), (doc) => { if (doc.exists()) { const data = doc.data() as UserRegistration; setRegistrationStatus(data.status); setUserName(data.name); if (data.password) setStoredUserPassword(data.password); } else { setRegistrationStatus('none'); } }); return () => unsubReg(); }, [user, loadAllReportsFn]);
+    useEffect(() => setClientInfo(p => ({ ...p, totalPremium: insuranceList.reduce((sum, i) => sum + Number(i.premium || 0), 0) })), [insuranceList]);
+    useEffect(() => { let target = refDiagnosis.find(r => clientInfo.age >= r.ageMin && clientInfo.age <= r.ageMax) || refDiagnosis[0]; if (selectedStandard !== 'auto') target = refDiagnosis.find(r => r.ageMin === Number(selectedStandard)) || target; setAnalysisData(p => p.map(i => { let rec = i.recommended; if (i.category === '암 진단비' && i.name.includes('일반암')) rec = target.cancer; else if (i.category === '암 진단비' && i.name.includes('유사암')) rec = target.cancer * 0.2; else if (i.category === '암 진단비' && i.name.includes('소액암')) rec = target.cancer; else if (i.category === '뇌 질환 진단비') rec = target.brain; else if (i.category === '심장 질환 진단비') rec = target.heart; return { ...i, recommended: rec }; })); }, [selectedStandard, clientInfo.age, refDiagnosis]);
+
+    if (!isAuthReady || registrationStatus === 'loading') return <div className="flex h-screen items-center justify-center"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div></div>;
+    
+    // Auth & Registration Handling UI
+    if (registrationStatus !== 'approved' || !isUserLoggedIn) {
+        return (
+            <div className="flex flex-col h-screen items-center justify-center bg-gray-50 p-4">
+                <div className="absolute top-4 right-4"><button onClick={() => setShowAdminLogin(true)} className="p-2 text-slate-300 hover:text-indigo-600 transition-colors"><Lock className="w-5 h-5"/></button></div>
+                {showAdminLogin && (<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 backdrop-blur-sm p-4"><div className="bg-white p-6 rounded-2xl shadow-2xl w-full max-w-sm"><h3 className="text-xl font-bold mb-4 flex items-center text-indigo-900"><Shield className="mr-2"/> 관리자 로그인</h3><input type="password" className="w-full p-3 border rounded-xl mb-4" placeholder="비밀번호" value={adminPasswordInput} onChange={e => setAdminPasswordInput(e.target.value)} autoFocus onKeyDown={e=>e.key==='Enter'&&handleAdminLogin()}/><div className="flex justify-end gap-2"><button onClick={() => setShowAdminLogin(false)} className="px-4 py-2 text-slate-500 hover:bg-slate-100 rounded-lg">취소</button><button onClick={handleAdminLogin} className="px-4 py-2 bg-indigo-600 text-white font-bold rounded-lg hover:bg-indigo-700">로그인</button></div></div></div>)}
+                {isAdminMode && <AdminPanel users={pendingUsers} onApprove={(uid:string)=>handleAdminAction(uid,'approved')} onReject={(uid:string)=>handleAdminAction(uid,'rejected')} onDelete={(uid:string)=>handleAdminAction(uid,'delete')} onClose={()=>setIsAdminMode(false)} onChangePassword={handleAdminPasswordChange} adminPassword={adminPassword}/>}
+                <div className="bg-white max-w-md w-full p-8 rounded-3xl shadow-xl text-center mb-10"><div className="w-20 h-20 bg-indigo-50 rounded-full flex items-center justify-center mx-auto mb-6">{registrationStatus === 'approved' ? <Unlock className="w-10 h-10 text-emerald-500 animate-bounce"/> : registrationStatus === 'pending' ? <Clock className="w-10 h-10 text-indigo-600 animate-pulse"/> : registrationStatus === 'rejected' ? <Ban className="w-10 h-10 text-rose-500"/> : <ShieldCheck className="w-10 h-10 text-indigo-600"/>}</div>{registrationStatus === 'none' && (<><h2 className="text-2xl font-black text-slate-800 mb-2">사용 승인 요청</h2><p className="text-slate-500 mb-6">앱 사용을 위해 이름과 비밀번호를 설정해주세요.</p><input className="w-full bg-slate-50 border p-3 rounded-xl mb-3 text-center font-bold" placeholder="사용자 이름 / 소속" value={regNameInput} onChange={e => setRegNameInput(e.target.value)} /><input className="w-full bg-slate-50 border p-3 rounded-xl mb-4 text-center font-bold" type="password" placeholder="접속 비밀번호 설정" value={regPasswordInput} onChange={e => setRegPasswordInput(e.target.value)} /><button onClick={handleRequestApproval} className="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl hover:bg-indigo-700 transition-colors shadow-lg">승인 요청하기</button></>)}{registrationStatus === 'pending' && (<><h2 className="text-2xl font-black text-slate-800 mb-2">승인 대기 중</h2><p className="text-slate-500 mb-6">관리자 승인을 기다리고 있습니다.<br/>승인이 완료되면 설정한 비밀번호로 로그인하세요.</p><div className="inline-block px-4 py-2 bg-indigo-50 text-indigo-600 rounded-lg font-bold text-sm">요청자: {userName}</div></>)}{registrationStatus === 'rejected' && (<><h2 className="text-2xl font-black text-slate-800 mb-2">승인 거절됨</h2><p className="text-slate-500 mb-6">요청하신 승인이 거절되었습니다.<br/>관리자에게 문의해주세요.</p><button onClick={() => setRegistrationStatus('none')} className="text-indigo-600 font-bold hover:underline">다시 요청하기</button></>)}{registrationStatus === 'approved' && !isUserLoggedIn && (<><h2 className="text-2xl font-black text-slate-800 mb-2">환영합니다!</h2><p className="text-slate-500 mb-6">{userName}님, 접속 비밀번호를 입력해주세요.</p><input type="password" className="w-full bg-slate-50 border p-3 rounded-xl mb-4 text-center font-bold text-lg" placeholder="비밀번호 입력" value={userLoginPasswordInput} onChange={e => setUserLoginPasswordInput(e.target.value)} autoFocus onKeyDown={e => e.key === 'Enter' && handleUserLogin()}/><button onClick={handleUserLogin} className="w-full bg-emerald-500 text-white font-bold py-3 rounded-xl hover:bg-emerald-600 transition-colors shadow-lg shadow-emerald-200">로그인</button></>)}</div>
+            </div>
+        );
+    }
+
+    const isMobile = viewMode === 'mobile';
+    const layoutClass = (desktop: string, mobile: string = '') => isMobile ? mobile : desktop;
+
+    const renderPage0 = () => (
+        <div className="space-y-8">
+            <div className={`flex ${isMobile ? 'flex-col items-start gap-2' : 'justify-between items-center'} border-b-4 border-slate-800 pb-4`}>
+                <h3 className={`font-black flex items-center text-slate-900 ${isMobile ? 'text-2xl' : 'text-3xl'}`}><BookOpen className={`${isMobile ? 'w-8 h-8 mr-2' : 'w-10 h-10 mr-4'}`}/> 분석 기준 설정</h3>
+                <a href="https://sites.google.com/view/novays/%EB%B3%B4%ED%97%98%EC%9D%98-%EC%88%9C%EC%84%9C" target="_blank" rel="noopener noreferrer" className={`flex items-center font-bold text-slate-500 hover:text-blue-600 transition-colors ${isMobile ? 'text-sm bg-slate-100 px-3 py-2 rounded-lg w-full justify-center' : 'text-base'}`}><ExternalLink className="w-4 h-4 mr-2"/> 참조 : 보험의 순서</a>
+            </div>
+            <div className={`grid gap-8 ${layoutClass('grid-cols-2', 'grid-cols-1')}`}>
+                {['priority', 'renewal'].map(k => (
+                    <div key={k} className="bg-white p-6 md:p-8 rounded-3xl border-2 border-slate-200 shadow-xl">
+                        <h4 className="font-extrabold text-lg md:text-xl mb-4 pb-2 border-b-2">{k === 'priority' ? '1. 가입 우선순위' : '2. 갱신 vs 비갱신'}</h4>
+                        {exportMode === 'none' ? <AutoResizingTextarea className="w-full p-4 border rounded-xl text-base font-bold resize-none min-h-[300px]" value={guideText[k as keyof GuideText]} onChange={(e: any) => handleValueChange(setGuideText, k, e.target.value)} /> : <div className="whitespace-pre-wrap text-base font-medium">{renderStyledText(guideText[k as keyof GuideText])}</div>}
+                    </div>
+                ))}
+            </div>
+            <div className="bg-white p-6 md:p-8 rounded-3xl border-2 border-slate-200 shadow-xl">
+                <h4 className="font-extrabold text-lg md:text-xl mb-4">3. 연령별 권장 기준 (단위: 만원)</h4>
+                <div className="overflow-x-auto"><table className="w-full text-center text-base md:text-lg min-w-[500px]"><thead><tr className="bg-slate-100 text-slate-700"><th className="p-3">연령</th><th>암</th><th>2대(뇌/심장)</th><th>권장보험료</th></tr></thead><tbody>
+                    {INITIAL_REF_DIAGNOSIS.map((data, idx) => {
+                        const stateItem = refDiagnosis.find(r => r.id === data.id) || data;
+                        return (
+                        <tr key={stateItem.id} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
+                            <td className="p-3 font-bold text-slate-700 align-middle">{stateItem.id === 1 ? '🧑🏻 20~29세' : stateItem.id === 2 ? '👦🏻 30~49세' : stateItem.id === 3 ? '🧔🏻 50~59세' : '👴🏻 60세~'}</td>
+                            <td className="p-3 align-middle"><EditableInput className="font-medium text-slate-600 w-full" value={stateItem.cancerRange} onChange={(e:any) => handleListChange(setRefDiagnosis, stateItem.id, 'cancerRange', e.target.value)} exportMode={exportMode} /></td>
+                            <td className="p-3 align-middle"><EditableInput className="font-medium text-slate-600 w-full" value={stateItem.twoMajorRange} onChange={(e:any) => handleListChange(setRefDiagnosis, stateItem.id, 'twoMajorRange', e.target.value)} exportMode={exportMode} /></td>
+                            <td className="p-3 font-bold text-emerald-600 align-middle"><EditableInput className="font-bold text-emerald-600 w-full" value={stateItem.premium} onChange={(e:any) => handleListChange(setRefDiagnosis, stateItem.id, 'premium', e.target.value)} exportMode={exportMode} /></td>
+                        </tr>
+                    )})}
+                </tbody></table></div>
+            </div>
+             <div className="bg-gradient-to-r from-slate-800 to-slate-700 p-6 rounded-3xl shadow-lg text-white">
+                <h4 className="font-extrabold text-xl mb-4 flex items-center"><ThumbsUp className="w-6 h-6 mr-2 text-yellow-400"/> ☝🏻 건강체 고지별 보험료 할인</h4>
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
+                    {['5년 고지 : 표준체', '6년 고지 : 5~10% ↓', '7년 고지 : 5~10% ↓', '8년 고지 : 5~10% ↓', '9년 고지 : 5~10% ↓'].map(t => <div key={t} className="bg-white/10 p-3 rounded-xl border border-white/20">◾ {t}</div>)}
+                    <div className="bg-yellow-400/20 p-3 rounded-xl border border-yellow-400/50 text-yellow-300 font-bold">✔ 10년 고지 : 30% 저렴!</div>
+                </div>
+            </div>
+        </div>
+    );
+
+    const renderPage1 = () => (
+        <div className="space-y-8">
+            <h3 className={`font-black flex items-center border-b-4 border-slate-800 pb-4 ${isMobile ? 'text-2xl' : 'text-3xl'}`}><User className={`${isMobile ? 'w-8 h-8 mr-2' : 'w-10 h-10 mr-4'}`}/> 고객 정보 및 가입 현황</h3>
+            {exportMode === 'none' && (
+                <div className="bg-white p-6 rounded-3xl border-2 border-slate-200 shadow-xl mb-6">
+                    <div className="flex justify-between items-center cursor-pointer select-none" onClick={() => setIsReportListOpen(!isReportListOpen)}>
+                        <h4 className="font-extrabold text-xl flex items-center text-slate-700"><List className="w-6 h-6 mr-2 text-indigo-600"/> 📂 저장된 리포트 목록<span className="ml-2 text-sm font-normal text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">{allReports.length}건</span></h4>
+                        <ChevronDown className={`w-6 h-6 text-slate-400 transition-transform duration-300 ${isReportListOpen ? 'rotate-180' : ''}`}/>
+                    </div>
+                    {isReportListOpen && (
+                        <div className="mt-4 border-t border-slate-100 pt-4 animate-fadeIn">
+                            <div className="max-h-60 overflow-y-auto pr-1 space-y-2 custom-scrollbar">
+                                {allReports.length === 0 ? (<p className="text-center text-slate-400 py-6 font-bold text-sm bg-slate-50 rounded-xl">저장된 리포트가 없습니다.</p>) : (
+                                    allReports.map(r => (
+                                        <div key={r.id} className="flex justify-between items-center p-3 bg-slate-50 rounded-xl hover:bg-indigo-50 transition-colors border border-transparent hover:border-indigo-100 group">
+                                            <div className="flex-1 cursor-pointer" onClick={() => { loadReportData(r, r.id); setIsReportListOpen(false); }}>
+                                                <div className="font-bold text-slate-800 flex items-center">{r.clientInfo?.name || '이름 없음'} <span className="ml-2 text-xs font-normal text-white bg-slate-400 px-1.5 py-0.5 rounded text-[10px]">{r.clientInfo?.age}세</span></div>
+                                                <div className="text-xs text-slate-400 mt-0.5 flex items-center gap-2"><span>{new Date(r.lastUpdated).toLocaleDateString()}</span><span className="w-px h-2 bg-slate-300"></span><span>{formatNumber(r.clientInfo?.totalPremium)}원</span></div>
+                                            </div>
+                                            <button onClick={(e) => { e.stopPropagation(); if(confirm('삭제하시겠습니까?')) { deleteDoc(doc(db, 'artifacts', appId, 'users', user?.uid || '', 'insurance_reports', r.id)).then(() => loadAllReportsFn(user!)); } }} className="p-2 text-slate-300 hover:text-rose-500 transition-colors"><Trash2 className="w-4 h-4"/></button>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            )}
+            <div className={`grid gap-6 ${layoutClass('grid-cols-2', 'grid-cols-1')}`}>
+                <div className="bg-white p-6 md:p-8 rounded-3xl border-2 border-slate-200 shadow-xl">
+                    <h4 className="font-extrabold text-lg md:text-xl mb-4 text-blue-700 flex items-center"><User className="w-6 h-6 mr-2"/> 기본 정보</h4>
+                    <div className="space-y-4 font-bold text-slate-600">
+                        {[{l:'이름',k:'name'},{l:'생년월일',k:'birthDate'}].map(f=><div key={f.k} className="flex items-center"><span className="w-20">{f.l}</span><input className="flex-1 bg-slate-50 p-2 rounded-xl" value={clientInfo[f.k as keyof ClientInfo]} onChange={e => { handleValueChange(setClientInfo, f.k, e.target.value); if(f.k==='birthDate') handleValueChange(setClientInfo,'age',calculateAge(e.target.value)); }} /></div>)}
+                        <div className="flex items-center"><span className="w-20">성별</span><select className="flex-1 bg-slate-50 p-2 rounded-xl" value={clientInfo.gender} onChange={e => handleValueChange(setClientInfo, 'gender', e.target.value)}><option>남</option><option>여</option></select></div>
+                    </div>
+                </div>
+                <div className="bg-gradient-to-br from-amber-50 to-orange-50 p-6 md:p-8 rounded-3xl border-2 border-amber-200 shadow-xl flex flex-col justify-center items-center text-center">
+                    <p className="text-amber-800 font-bold mb-2">총 월 보험료</p>
+                    <p className={`font-black text-rose-600 mb-4 ${isMobile ? 'text-3xl' : 'text-5xl'}`}>{formatNumber(clientInfo.totalPremium)}<span className="text-2xl text-slate-800 ml-1">원</span></p>
+                    <div className="flex gap-2 w-full justify-center">
+                        <div className="bg-white/60 border border-amber-100 rounded-xl p-2 flex-1 flex flex-col items-center"><span className="text-[10px] font-bold text-slate-500 mb-1">총 가입</span><span className="text-lg font-black text-slate-800">{insuranceList.length}건</span></div>
+                        <div className="bg-blue-50/80 border border-blue-100 rounded-xl p-2 flex-1 flex flex-col items-center"><span className="text-[10px] font-bold text-blue-500 mb-1">비갱신</span><span className="text-lg font-black text-blue-700">{insuranceList.filter(i=>i.type==='비갱신').length}건</span></div>
+                        <div className="bg-rose-50/80 border border-rose-100 rounded-xl p-2 flex-1 flex flex-col items-center"><span className="text-[10px] font-bold text-rose-500 mb-1">갱신형</span><span className="text-lg font-black text-rose-700">{insuranceList.filter(i=>i.type==='갱신형').length}건</span></div>
+                    </div>
+                </div>
+            </div>
+            <div className="bg-white rounded-3xl border-2 border-slate-200 shadow-xl overflow-hidden">
+                <div className="flex justify-between p-4 md:p-6 bg-slate-50 border-b"><h4 className={`font-black flex items-center ${isMobile ? 'text-lg' : 'text-xl'}`}><FileText className="mr-2"/> 가입 보험 목록</h4>{exportMode === 'none' && <button onClick={() => setInsuranceList([...insuranceList, { id: Date.now(), company: '현대해상', product: '퍼펙트플러스종합보험', joinDate: '2024-05-12', insuredPerson: '20년납 100세만기', type: '비갱신', premium: 36440, opinion: '유지사용', additionalComment: '' }])} className="bg-slate-800 text-white px-3 py-1.5 rounded-xl text-sm font-bold hover:bg-slate-900 transition-colors"><Plus className="inline w-4 h-4 mr-1"/> 추가</button>}</div>
+                <div className="overflow-x-auto"><table className="w-full text-center min-w-[700px]"><thead><tr className="bg-slate-100 font-bold text-slate-600 text-sm"><th>보험사</th><th>상품명</th><th>가입일자</th><th>납입/만기</th><th>타입</th><th>보험료</th><th className={exportMode !== 'none' ? 'hidden' : ''}>삭제</th></tr></thead><tbody>
+                    {insuranceList.map((ins, i) => (
+                        <tr key={ins.id} className={`border-b h-14 ${i%2!==0?'bg-slate-50':''}`}>
+                            <td className="py-2 px-2"><EditableInput value={ins.company} onChange={(e:any)=>handleListChange(setInsuranceList,ins.id,'company',e.target.value)} exportMode={exportMode}/></td>
+                            <td className="py-2 px-2"><EditableInput value={ins.product} onChange={(e:any)=>handleListChange(setInsuranceList,ins.id,'product',e.target.value)} exportMode={exportMode}/></td>
+                            <td className="py-2 px-2"><EditableInput value={ins.joinDate} onChange={(e:any)=>handleListChange(setInsuranceList,ins.id,'joinDate',e.target.value)} exportMode={exportMode}/></td>
+                            <td className="py-2 px-2"><EditableInput value={ins.insuredPerson} onChange={(e:any)=>handleListChange(setInsuranceList,ins.id,'insuredPerson',e.target.value)} exportMode={exportMode}/></td>
+                            <td className="py-2 px-2"><EditableSelect value={ins.type} onChange={(e:any)=>handleListChange(setInsuranceList,ins.id,'type',e.target.value)} options={['비갱신','갱신형']} exportMode={exportMode}/></td>
+                            <td className="py-2 px-2"><EditableInput type="number" value={ins.premium} onChange={(e:any)=>handleListChange(setInsuranceList,ins.id,'premium',Number(e.target.value))} exportMode={exportMode}/></td>
+                            <td className={exportMode!=='none'?'hidden':''}><button onClick={()=>setInsuranceList(p=>p.filter(x=>x.id!==ins.id))}><Trash2 className="w-4 h-4 text-slate-400 hover:text-rose-500"/></button></td>
+                        </tr>
+                    ))}
+                </tbody></table></div>
+            </div>
+        </div>
+    );
+
+    const renderPage2 = () => (
+        <div className="space-y-8">
+            <PageHeader title="정밀 보장 분석" icon={Calculator} isMobile={isMobile}>
+                {exportMode === 'none' && <div className={`flex gap-2 relative ${isMobile ? 'w-full flex-wrap' : ''}`}>
+                    <button onClick={() => setShowProductDetails(!showProductDetails)} className={`px-3 py-2 rounded-lg font-bold flex items-center text-sm ${showProductDetails ? 'bg-indigo-100 text-indigo-700 ring-2 ring-indigo-300' : 'bg-slate-100 text-slate-600'}`}>{showProductDetails ? <><ChevronLeft className="w-4 h-4 mr-2"/>상품별 접기</> : <><ChevronRight className="w-4 h-4 mr-2"/>상품별 펼치기</>}</button>
+                    <button onClick={() => setIsEditMode(!isEditMode)} className={`px-3 py-2 rounded-lg font-bold flex items-center text-sm ${isEditMode ? 'bg-amber-100 text-amber-700 ring-2 ring-amber-300' : 'bg-slate-100 text-slate-600'}`}>{isEditMode ? <><Edit3 className="w-4 h-4 mr-2"/>수정 모드</> : <><Lock className="w-4 h-4 mr-2"/>뷰 모드</>}</button>
+                    <select className="border p-2 rounded-lg font-bold text-slate-600 text-sm" onChange={e => setSelectedStandard(e.target.value)}><option value="auto">자동(나이)</option><option value="20">20대</option><option value="30">3040대</option><option value="50">50대</option><option value="60">60대+</option></select>
+                    <button onClick={() => setShowSelectionFilter(!showSelectionFilter)} className="px-3 py-2 rounded-lg font-bold bg-slate-100 hover:bg-slate-200 flex items-center text-sm"><Filter className="w-4 h-4 mr-2"/> 필터</button>
+                    {showSelectionFilter && <div className={`absolute right-0 bg-white p-6 rounded-2xl shadow-2xl border-2 border-slate-100 z-20 grid grid-cols-2 gap-3 animate-slideDown ${isMobile ? 'w-full top-12 left-0' : 'w-96 top-12'}`}><h4 className="col-span-2 font-bold text-slate-800 mb-2 flex justify-between">항목 체크 <button onClick={() => setVisibleSelectionCats([])} className="text-xs text-rose-500">모두 해제</button></h4>{SELECTION_CATEGORIES.map(cat => <button key={cat} onClick={() => toggleSelectionCat(cat)} className={`flex items-center p-2 rounded-lg text-sm font-bold border ${visibleSelectionCats.includes(cat) ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-50 text-slate-500'}`}><div className={`w-4 h-4 rounded mr-2 border flex items-center justify-center ${visibleSelectionCats.includes(cat) ? 'bg-blue-600 border-blue-600' : 'border-slate-300'}`}>{visibleSelectionCats.includes(cat) && <Check className="w-3 h-3 text-white" />}</div>{cat}</button>)}</div>}
+                </div>}
+            </PageHeader>
+            <div className="bg-white rounded-3xl border-2 border-slate-200 shadow-xl overflow-x-auto pb-4">
+                <table className="w-full text-center min-w-[800px]">
+                    <tbody>
+                        {[ { label: page2RowLabels[0], key: 'productSummary', type: 'custom', index: 0 }, { label: page2RowLabels[1], key: 'opinion', type: 'select', options: ['유지사용', '재정비', '불필요해지', '전환실비'], index: 1 }, { label: page2RowLabels[2], key: 'additionalComment', type: 'textarea', index: 2 } ].map(row => (
+                            <tr key={row.key} className="border-b">
+                                {row.index === 0 && (
+                                    <td rowSpan={3} colSpan={7} className="bg-slate-50 font-extrabold text-slate-800 py-2 px-2 border-r text-right pr-6 text-xs align-middle">
+                                        <div className="flex flex-col justify-center items-center text-center py-2 h-full"><div className="text-amber-800 font-bold mb-1 text-sm">총 월 보험료</div><div className="text-3xl font-black text-rose-600 mb-2">{formatNumber(clientInfo.totalPremium)}<span className="text-lg text-slate-800 ml-1">원</span></div><div className="flex gap-2 w-full justify-center px-4"><div className="bg-white/60 border border-amber-100 rounded-lg p-1.5 flex-1 flex flex-col items-center"><span className="text-[10px] font-bold text-slate-500">총 가입</span><span className="text-sm font-black text-slate-800">{insuranceList.length}건</span></div><div className="bg-blue-50/80 border border-blue-100 rounded-lg p-1.5 flex-1 flex flex-col items-center"><span className="text-[10px] font-bold text-blue-500">비갱신</span><span className="text-sm font-black text-blue-700">{insuranceList.filter(i=>i.type==='비갱신').length}건</span></div><div className="bg-rose-50/80 border border-rose-100 rounded-lg p-1.5 flex-1 flex flex-col items-center"><span className="text-[10px] font-bold text-rose-500">갱신형</span><span className="text-sm font-black text-rose-700">{insuranceList.filter(i=>i.type==='갱신형').length}건</span></div></div></div>
+                                    </td>
+                                )}
+                                {showProductDetails && insuranceList.map(ins => (
+                                    <td key={ins.id} className="py-2 px-2 border-r bg-white align-middle">
+                                        {row.type === 'custom' ? (
+                                            <div className="flex flex-col gap-1.5">
+                                                {['company','product','insuredPerson','joinDate'].map(f=><EditableInput key={f} className="w-full text-xs py-0.5 text-center font-bold text-slate-600 border-b border-slate-100" value={ins[f as keyof InsuranceItem]} onChange={(e:any)=>handleListChange(setInsuranceList,ins.id,f,e.target.value)} exportMode={exportMode} readOnly={!isEditMode} />)}
+                                                <div className="flex gap-1"><EditableSelect className="w-1/2 text-xs py-0.5" value={ins.type} onChange={(e:any)=>handleListChange(setInsuranceList,ins.id,'type',e.target.value)} options={['비갱신','갱신형']} exportMode={exportMode} readOnly={!isEditMode}/><EditableInput className="w-1/2 text-xs py-0.5" type="number" value={ins.premium} onChange={(e:any)=>handleListChange(setInsuranceList,ins.id,'premium',Number(e.target.value))} exportMode={exportMode} readOnly={!isEditMode}/></div>
+                                            </div>
+                                        ) : row.type === 'select' ? (
+                                            <EditableSelect className={`w-full text-xs py-1 ${row.key==='opinion'&&ins.opinion==='불필요해지'?'text-rose-600':''}`} value={ins[row.key as keyof InsuranceItem]} onChange={(e:any)=>handleListChange(setInsuranceList,ins.id,row.key,e.target.value)} options={row.options} exportMode={exportMode} readOnly={!isEditMode}/>
+                                        ) : <EditableInput value={ins.additionalComment} onChange={(e:any)=>handleListChange(setInsuranceList,ins.id,'additionalComment',e.target.value)} exportMode={exportMode} readOnly={!isEditMode}/>}
+                                    </td>
+                                ))}
+                            </tr>
+                        ))}
+                        <tr className="bg-slate-100 font-extrabold text-sm text-slate-600">{page2Headers.map((h, i) => (<th key={i} className="py-1 px-1 border-r min-w-[60px]"><EditableInput value={h} onChange={(e: any) => { const newHeaders = [...page2Headers]; newHeaders[i] = e.target.value; setPage2Headers(newHeaders); }} exportMode={exportMode} readOnly={!isEditMode} /></th>))}{showProductDetails && insuranceList.map((i,idx)=><th key={i.id} className="py-2 px-2 border-r bg-slate-50 text-xs">상품 {idx+1}</th>)}</tr>
+                        <tr className="bg-slate-200 h-1"><td colSpan={7 + (showProductDetails ? insuranceList.length : 0)}></td></tr>
+                        {analysisData.filter(d => d.group !== '선택' || visibleSelectionCats.includes(d.category)).map((d, i, arr) => {
+                            const grpSpan = calculateRowSpan(arr, i, 'group'); const catSpan = calculateRowSpan(arr, i, 'category', 'group'); const status = getStatus(d.recommended, d.current); const realIndex = initialAnalysisItems.findIndex(item => item.group === d.group && item.category === d.category && item.name === d.name); const currentIndex = analysisData.indexOf(d);
+                            return (
+                                <tr key={i} className="border-b hover:bg-yellow-50 h-10">
+                                    {grpSpan > 0 && <td rowSpan={grpSpan} className="font-bold text-xs bg-white border-r py-1 px-1 align-middle sticky left-0 z-10"><EditableInput value={d.group} onChange={(e:any) => handleAnalysisItemChange(currentIndex, 'group', e.target.value)} exportMode={exportMode} readOnly={!isEditMode}/></td>}
+                                    {catSpan > 0 && <td rowSpan={catSpan} className="font-bold text-xs bg-slate-50 border-r py-1 px-1 align-middle"><EditableInput value={d.category} onChange={(e:any) => handleAnalysisItemChange(currentIndex, 'category', e.target.value)} exportMode={exportMode} readOnly={!isEditMode}/></td>}
+                                    <td className="text-left py-1 px-2 font-bold text-slate-600 border-r text-xs align-middle pl-4"><AutoResizingTextarea value={d.name} onChange={(e:any) => handleAnalysisItemChange(currentIndex, 'name', e.target.value)} className="w-full text-left resize-none font-bold" readOnly={!isEditMode}/></td>
+                                    <td className="font-black text-slate-800 bg-emerald-50/30 py-1 px-1 align-middle"><EditableInput type="number" className="w-full text-center font-black text-xs" value={d.recommended/10000} onChange={(e:any) => handleListChange(setAnalysisData, d.name, 'recommended', Number(e.target.value)*10000)} exportMode={exportMode} readOnly={!isEditMode}/></td>
+                                    <td className="font-black text-blue-700 bg-blue-50/30 py-1 px-1 text-xs align-middle">{formatNumber(d.current/10000)}</td>
+                                    <td className={`font-black text-xs ${status.color} py-1 px-1 align-middle`}><span className="px-2 py-0.5 rounded-full">{status.text}</span></td>
+                                    <td className={`font-black text-xs py-1 px-1 align-middle ${d.recommended > d.current ? 'text-rose-500' : 'text-emerald-500'}`}>{d.recommended > d.current ? '-' : '+'}{formatNumber(Math.abs(d.recommended - d.current)/10000)}</td>
+                                    {showProductDetails && insuranceList.map(ins => <td key={ins.id} className="p-0 border-r align-middle"><EditableInput type="number" className="w-full h-full text-center hover:bg-yellow-100 font-bold text-xs py-1" value={(d.productAmounts?.[ins.id]||0)/10000 || ''} onChange={(e:any) => handleAmountChange(realIndex, ins.id, e.target.value, 'current')} placeholder="-" exportMode={exportMode} readOnly={!isEditMode}/></td>)}
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+
+    const renderPage3 = () => {
+        const essentialGroups = [ { title: "필수 1 : 실손의료비", items: ["질병 실손", "상해 실손"], key: '필수1' }, { title: "필수 2 : 3대 진단비", items: ["일반암", "뇌혈관", "허혈심장"], key: '필수2' }, { title: "필수 3 : 수술비 & 배상책임", items: ["질병 N종", "상해 N종", "질병 수술", "상해 수술", "일상배상책임"], key: '필수3' } ];
+        const optionalGroups = visibleSelectionCats.map(cat => ({ title: `선택 : ${cat}`, items: analysisData.filter(d => d.group === '선택' && d.category === cat).map(d => d.name.split('\n')[0]), key: '선택' })).filter(g => g.items.length > 0);
+        const allGroups = [...essentialGroups, ...optionalGroups];
+        return (
+            <div className="space-y-12">
+                <PageHeader title="종합 분석 리포트" icon={BarChart2} isMobile={isMobile} />
+                <div className="bg-white p-6 md:p-8 rounded-3xl border-2 border-slate-200 shadow-xl"><h4 className="font-extrabold text-xl mb-6">상품별 진단 의견</h4><div className="flex flex-col gap-2">{insuranceList.map(i => (<div key={i.id} className={`flex items-center justify-between p-3 rounded-xl border-2 ${i.opinion === '유지사용' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : i.opinion === '불필요해지' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-800'} ${isMobile ? 'flex-col items-start gap-2' : ''}`}><div className="flex flex-wrap items-center gap-2 w-full"><span className="text-xs font-black px-2 py-1 bg-white/60 rounded-lg whitespace-nowrap shadow-sm min-w-[60px] text-center">{i.opinion}</span><div className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-sm"><span className="font-bold opacity-80">{i.company}</span><span className="font-bold text-slate-900">{i.product}</span><div className="flex items-center gap-2 text-xs opacity-70 mt-1 sm:mt-0"><span>{i.joinDate}</span><span className="w-px h-3 bg-current opacity-30"></span><span>{i.insuredPerson}</span><span className="w-px h-3 bg-current opacity-30"></span><span>{i.type}</span></div></div><div className={`font-black text-right whitespace-nowrap pl-2 text-base ${isMobile ? 'ml-0 w-full text-right bg-white/30 rounded p-1' : 'ml-auto'}`}>{formatNumber(i.premium)}<span className="text-xs font-normal opacity-70">원</span></div></div></div>))}</div></div>
+                <div className={`grid gap-8 ${layoutClass('grid-cols-2', 'grid-cols-1')}`}><div className="bg-white p-6 md:p-8 rounded-3xl border-2 border-slate-200 shadow-xl flex flex-col items-center"><h4 className="font-bold text-lg mb-6 text-slate-600">보험료 적정성</h4><SimpleHorizontalBarChart data={[{ label: '내 보험료', value: clientInfo.totalPremium, color: 'bg-blue-500' }, { label: '권장 보험료', value: refDiagnosis.find(r => clientInfo.age >= r.ageMin && clientInfo.age <= r.ageMax)?.premiumVal || 0, color: 'bg-emerald-500' }]} unit="원" /></div><div className="bg-white p-6 md:p-8 rounded-3xl border-2 border-slate-200 shadow-xl flex flex-col items-center"><h4 className="font-bold text-lg mb-6 text-slate-600">갱신형 vs 비갱신형 비중</h4><SimpleHorizontalBarChart data={[{ label: '비갱신형', value: insuranceList.filter(i => i.type === '비갱신').reduce((a, b) => a + Number(b.premium), 0), color: 'bg-blue-600' }, { label: '갱신형', value: insuranceList.filter(i => i.type === '갱신형').reduce((a, b) => a + Number(b.premium), 0), color: 'bg-rose-500' }]} unit="원" /></div></div>
+                <div className="bg-white p-6 md:p-8 rounded-3xl border-2 border-slate-200 shadow-xl"><h4 className="font-bold text-xl mb-6 text-slate-800">보유 보장 현황 (권장대비)</h4><div className="space-y-6">{allGroups.map((g, idx) => (<div key={idx}><h5 className={`font-bold mb-2 ${g.key === '선택' ? 'text-indigo-600' : 'text-blue-600'}`}>{g.title}</h5><div className="grid grid-cols-1 gap-1">{g.items.map((k, i) => { const d = analysisData.find(x => x.name.includes(k)) || { current: 0, recommended: 0, group: g.key }; return <HorizontalComparisonBarChart key={i} label={d.name} current={d.current} recommended={d.recommended} groupType={d.group} isMobile={isMobile} />; })}</div></div>))}</div></div>
+            </div>
+        );
+    };
+
+    const renderPage6 = () => {
+        let analysisContent = null;
+        if (reportAnalysis) {
+             const { renewalRatio, keepList, changeList, mainDiagnosis, keepPremium, changePremium, diagnosis, coreSummaries } = reportAnalysis;
+             analysisContent = (
+                <div className="space-y-10 text-slate-700 min-h-[800px] animate-fadeIn">
+                    <div className="flex justify-between items-end border-b-4 border-slate-800 pb-6">
+                        <div><p className="text-sm text-slate-500 font-bold mb-1">작성자: {authorName}</p><h5 className="font-black text-4xl text-slate-900">{clientInfo.name} 님 맞춤 보장분석 리포트</h5></div>
+                        <div className="text-right text-xs text-slate-400 font-bold">REPORT NO. {Date.now().toString().slice(-6)}</div>
+                    </div>
+
+                    {/* 1. Conclusion */}
+                    <section className="space-y-4">
+                        <h5 className="font-black text-2xl text-indigo-900 flex items-center bg-indigo-50 p-3 rounded-xl border-l-8 border-indigo-600">1. 결론부터 말씀드리자면?</h5>
+                        <div className="bg-white p-6 rounded-2xl border-2 border-indigo-100 shadow-sm">
+                            <p className="text-xl font-black text-rose-600 mb-6 leading-relaxed">"관리비 내느라 허리가 휘는데, 정작 금고(진단비)에는 돈이 없는 불균형 상태입니다."</p>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                <div className="space-y-3">
+                                    <p className="font-black text-slate-800 flex items-center"><AlertTriangle className="w-5 h-5 mr-2 text-rose-500"/> 핵심 진단 (비효율의 극치)</p>
+                                    <div className="text-sm space-y-2 leading-relaxed text-slate-600 pl-2 border-l-2 border-slate-200">
+                                        <p>✔ {clientInfo.name} 님은 월 {formatNumber(clientInfo.totalPremium)}원의 보험료를 내고 계십니다.</p>
+                                        <p>✔ 이 중 약 <strong>{formatNumber(changePremium)}원</strong>은 미래에 사라질 '비용'이며, 보장 가성비가 매우 떨어지는 구조입니다.</p>
+                                        <p>✔ 중대 질병 시 실질적인 경제적 도움을 줄 '진단비' 보장이 턱없이 부족하여 보완이 시급합니다.</p>
+                                    </div>
+                                </div>
+                                <div className="space-y-3">
+                                    <p className="font-black text-slate-800 flex items-center"><CheckCircle className="w-5 h-5 mr-2 text-emerald-500"/> 최종 제안</p>
+                                    <div className="text-sm space-y-2 leading-relaxed text-slate-600 pl-2 border-l-2 border-slate-200">
+                                        <p>✔ 보험료 누수의 주범인 <strong>'갱신형 및 저효율 보험'</strong>을 정리하여 월 고정 지출을 다이어트 해야 합니다.</p>
+                                        <p>✔ 확보된 재원으로 <strong>[암/뇌/심장 진단비]</strong>를 비갱신형으로 채워 진짜 아플 때 목돈을 받는 구조로 개편하세요.</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    {/* 2. Criteria */}
+                    <section className="space-y-4">
+                        <h5 className="font-black text-2xl text-slate-900 flex items-center bg-slate-100 p-3 rounded-xl border-l-8 border-slate-800">2. 보장분석의 기준</h5>
+                        <div className="bg-white p-6 rounded-2xl border-2 border-slate-100 shadow-sm text-sm space-y-4">
+                            <p className="leading-relaxed">저희는 {clientInfo.name} 님의 연령({clientInfo.age}세)과 현재의 기형적인 보험료 구조를 정상화하는 데 초점을 맞췄습니다.</p>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className="bg-slate-50 p-4 rounded-xl">
+                                    <p className="font-bold text-indigo-700 mb-2">📌 가입 우선순위</p>
+                                    <ul className="space-y-1 text-slate-600 text-xs">
+                                        <li>1순위: 실손보험 & 배상책임 (비용 절감)</li>
+                                        <li>2순위: 3대 진단비 (암/뇌혈관/허혈심장)</li>
+                                        <li>3순위: 수술비 및 가성비 특약</li>
+                                    </ul>
+                                </div>
+                                <div className="bg-slate-50 p-4 rounded-xl">
+                                    <p className="font-bold text-indigo-700 mb-2">💡 {Math.floor(clientInfo.age/10)*10}대 권장 기준</p>
+                                    <ul className="space-y-1 text-slate-600 text-xs">
+                                        <li>암 진단비: 최소 {diagnosis?.cancerRange || '3~5천만'}</li>
+                                        <li>2대 진단비: 초기 질환 포함 {diagnosis?.twoMajorRange || '1~2천만'}</li>
+                                        <li>보험료 수준: 가계 소득의 7~10% 이내</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    {/* 3. Detailed Analysis */}
+                    <section className="space-y-4">
+                        <h5 className="font-black text-2xl text-slate-900 flex items-center bg-slate-100 p-3 rounded-xl border-l-8 border-slate-800">3. 상세 분석 (보험별 정밀 진단)</h5>
+                        
+                        <div className="space-y-6">
+                            {/* Keep List */}
+                            <div className="space-y-3">
+                                <p className="font-black text-emerald-700 flex items-center"><ThumbsUp className="w-5 h-5 mr-2"/> A. 유지해야 할 보험 (Asset) 👍</p>
+                                <div className="grid grid-cols-1 gap-3">
+                                    {keepList.length > 0 ? keepList.map((item:any) => (
+                                        <div key={item.id} className="bg-emerald-50/50 p-4 rounded-xl border border-emerald-100 shadow-sm text-sm">
+                                            <div className="font-bold text-emerald-900 flex justify-between mb-2">
+                                                <span>[유지] {item.company} - {item.product}</span>
+                                                <span>월 {formatNumber(item.premium)}원</span>
+                                            </div>
+                                            <p className="text-xs text-slate-600 leading-relaxed pl-3 border-l-2 border-emerald-200">
+                                                {item.additionalComment || (item.type === '비갱신' ? '납입 기간이 경과 중인 비갱신 보험으로 보장의 토대가 됩니다.' : '필수적인 특약이 포함되어 있어 유지를 권장합니다.')}
+                                            </p>
+                                        </div>
+                                    )) : <div className="text-slate-400 text-xs text-center py-4 bg-slate-50 rounded-xl">유지 대상 보험이 없습니다.</div>}
+                                </div>
+                            </div>
+
+                            {/* Fix List */}
+                            <div className="space-y-3">
+                                <p className="font-black text-rose-700 flex items-center"><Trash2 className="w-5 h-5 mr-2"/> B. 재정비해야 할 보험 (Must Fix) ✂️</p>
+                                <div className="grid grid-cols-1 gap-3">
+                                    {changeList.length > 0 ? changeList.map((item:any) => (
+                                        <div key={item.id} className="bg-rose-50/50 p-4 rounded-xl border border-rose-100 shadow-sm text-sm">
+                                            <div className="font-bold text-rose-900 flex justify-between mb-2">
+                                                <span>[{item.opinion}] {item.company} - {item.product}</span>
+                                                <span>월 {formatNumber(item.premium)}원</span>
+                                            </div>
+                                            <p className="text-xs text-slate-600 leading-relaxed pl-3 border-l-2 border-rose-200">
+                                                {item.additionalComment || (item.type === '갱신형' ? '갱신 주기에 따른 보험료 폭증 리스크가 매우 큽니다. 비갱신형으로의 교체가 필요합니다.' : '보장 대비 보험료가 과하며, 중복된 담보가 많아 정비가 시급합니다.')}
+                                            </p>
+                                        </div>
+                                    )) : <div className="text-slate-400 text-xs text-center py-4 bg-slate-50 rounded-xl">재정비 대상 보험이 없습니다.</div>}
+                                </div>
+                            </div>
+
+                            {/* Coverage Gaps */}
+                            <div className="space-y-3">
+                                <p className="font-black text-blue-700 flex items-center"><ShieldCheck className="w-5 h-5 mr-2"/> C. 보장 항목별 점검 (심각한 구멍)</p>
+                                <div className="bg-blue-50 p-5 rounded-2xl border border-blue-100 text-sm leading-loose text-slate-700 whitespace-pre-wrap">
+                                    {essentialAnalysisText || "상단 '자동 생성' 버튼을 눌러 분석 내용을 입력해 주세요."}
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    {/* 4. One-Page Narrative Summary */}
+                    <section className="space-y-4">
+                        <h5 className="font-black text-2xl text-slate-900 flex items-center bg-slate-100 p-3 rounded-xl border-l-8 border-slate-800">4. 한장에 요약 (현황 및 문제점)</h5>
+                        <div className="bg-white p-6 rounded-[2rem] border-2 border-slate-200 shadow-md text-sm space-y-5 leading-relaxed">
+                            <p className="font-black text-lg text-center text-slate-800 border-b pb-3 border-slate-100">"배보다 배꼽이 더 큰 보험 구조, 지금 바로잡아야 합니다."</p>
+                            <div className="space-y-4">
+                                <div>
+                                    <span className="font-black text-indigo-700 block mb-1">① 비용 불균형</span>
+                                    <p>현재 전체 보험료의 약 {Math.round((changePremium/clientInfo.totalPremium)*100)}%가 보장성 가치가 낮은 '비용'에 집중되어 있습니다. 이는 자산 형성에 큰 걸림돌이 됩니다.</p>
+                                </div>
+                                <div>
+                                    <span className="font-black text-rose-700 block mb-1">② 보장 빈약</span>
+                                    <p>암/뇌/심장 등 큰 병에 걸렸을 때의 대비가 턱없이 부족합니다. 특히 초기 혈관 질환 보장이 전무하여 실질적인 혜택을 받기 어렵습니다.</p>
+                                </div>
+                                <div>
+                                    <span className="font-black text-slate-800 block mb-1">③ 해결책</span>
+                                    <p>지금 당장 보험료의 거품을 걷어내지 않으면, 추후 갱신 폭탄으로 인해 정작 중요한 보험까지 해지해야 하는 상황에 직면할 수 있습니다.</p>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    {/* 5. Final Proposal */}
+                    <section className="space-y-4">
+                        <h5 className="font-black text-2xl text-slate-900 flex items-center bg-[#FEE500] p-3 rounded-xl border-l-8 border-[#3C1E1E] text-[#3C1E1E]">5. 재정비 방안 (최종 제안)</h5>
+                        <div className="bg-[#3C1E1E] p-8 rounded-[3rem] text-white shadow-2xl space-y-6">
+                            <div className="space-y-4">
+                                <div className="flex gap-4">
+                                    <div className="bg-[#FEE500] text-[#3C1E1E] w-10 h-10 rounded-full flex items-center justify-center font-black text-xl shrink-0">1</div>
+                                    <div>
+                                        <p className="font-black text-lg text-[#FEE500]">보험료 다이어트 (즉시 실행)</p>
+                                        <p className="text-sm opacity-80 mt-1">저효율 및 갱신형 보험 정리를 통해 월 약 {formatNumber(changePremium * 0.7)}원 이상의 여유 자금을 확보합니다.</p>
+                                    </div>
+                                </div>
+                                <div className="flex gap-4">
+                                    <div className="bg-[#FEE500] text-[#3C1E1E] w-10 h-10 rounded-full flex items-center justify-center font-black text-xl shrink-0">2</div>
+                                    <div>
+                                        <p className="font-black text-lg text-[#FEE500]">핵심 보장 강화 (비갱신형)</p>
+                                        <p className="text-sm opacity-80 mt-1">확보된 재원 중 일부를 활용하여 암/뇌혈관/허혈성 진단비를 평생 오르지 않는 비갱신형으로 보강합니다.</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="bg-white/10 p-6 rounded-2xl border border-white/20 italic text-sm text-center leading-loose">
+                                "{clientInfo.name} 님, 매달 없어지는 돈을 계속 내시겠습니까, <br/>아니면 그 돈으로 가족을 지키는 든든한 금고를 만드시겠습니까? <br/>최선의 선택을 제가 도와드리겠습니다."
+                            </div>
+                        </div>
+                    </section>
+
+                    {/* MANDATORY SUMMARY TABLE */}
+                    <div className="mt-12 pt-10 border-t-8 border-slate-900">
+                        <h5 className="font-black text-3xl text-slate-900 mb-8 flex items-center justify-center italic"><CheckSquare className="w-10 h-10 mr-3 text-indigo-600"/> [최종 분석 요약표]</h5>
+                        <div className="bg-slate-900 text-white rounded-[3rem] overflow-hidden shadow-2xl border-4 border-slate-900">
+                            <table className="w-full text-center">
+                                <thead className="bg-slate-800 text-slate-400 font-bold border-b-2 border-slate-700">
+                                    <tr className="h-16">
+                                        <th className="p-4 text-lg">주요 보장항목</th>
+                                        <th className="p-4 text-lg">현재 보유 (만)</th>
+                                        <th className="p-4 text-lg">전문가 권장 (만)</th>
+                                        <th className="p-4 text-lg">진단 결과</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {coreSummaries && coreSummaries.map((s:any, i:number) => (
+                                        <tr key={i} className={`h-16 border-b border-slate-800/50 ${i % 2 !== 0 ? 'bg-slate-800/20' : ''} hover:bg-indigo-900/20 transition-colors`}>
+                                            <td className="p-4 font-black text-lg">{s.name}</td>
+                                            <td className="p-4 text-indigo-300 font-black text-xl">{formatNumber(s.current)}만</td>
+                                            <td className="p-4 text-slate-500 text-lg">{formatNumber(s.recommended)}만</td>
+                                            <td className="p-4">
+                                                <span className={`px-6 py-2 rounded-full font-black text-sm shadow-md ${s.status === '충분' ? 'bg-emerald-500/20 text-emerald-400' : s.status === '부족' ? 'bg-amber-500/20 text-amber-400' : 'bg-rose-500/20 text-rose-400'}`}>{s.status}</span>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                    <tr className="bg-indigo-700 h-24">
+                                        <td className="p-4 font-black text-2xl">총 월 납입 보험료</td>
+                                        <td colSpan={3} className="p-4 font-black text-5xl text-right pr-16 drop-shadow-xl">{formatNumber(clientInfo.totalPremium)}<span className="text-2xl ml-2 font-bold opacity-80">원</span></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div className="flex justify-between items-center mt-10 px-6">
+                            <p className="text-slate-400 text-sm font-medium italic">※ 본 문서는 보험 설계사 김양선의 전문적인 분석 자료이며, 실제 법적 효력은 보험사 약관을 따릅니다.</p>
+                            <div className="bg-indigo-600 px-6 py-3 rounded-full flex items-center gap-3 shadow-lg shadow-indigo-100"><Check className="text-white w-6 h-6"/><span className="font-black text-white text-lg tracking-widest uppercase">Verified Analysis</span></div>
+                        </div>
+                    </div>
+                </div>
+            );
+        } else {
+            analysisContent = <div className="flex flex-col items-center justify-center h-[600px] text-slate-400"><Search className="w-20 h-20 mb-6 opacity-10 animate-pulse"/><p className="text-lg font-bold">상단의 '리포트 생성' 버튼을 눌러주세요.</p></div>;
+        }
+
+        return (
+            <div className="space-y-10">
+                <PageHeader title="분석 결과 및 제안" icon={ClipboardList} isMobile={isMobile} />
+                
+                {/* Upper Placement: 3 Horizontal Inputs with Folding */}
+                <div className={`grid ${isMobile ? 'grid-cols-1' : 'grid-cols-3'} gap-6`}>
+                    <div className="bg-white rounded-3xl border-2 border-slate-200 shadow-lg overflow-hidden flex flex-col">
+                        <div className="flex justify-between items-center p-4 bg-blue-50 border-b cursor-pointer" onClick={() => setFoldEssential(!foldEssential)}>
+                            <h4 className="font-extrabold text-blue-700 flex items-center"><Shield className="w-4 h-4 mr-2"/>필수구성 분석</h4>
+                            <div className="flex items-center gap-2">
+                                {exportMode === 'none' && <button onClick={(e) => {e.stopPropagation(); generateEssentialAnalysis();}} className="text-[10px] bg-blue-600 text-white px-2 py-1 rounded-lg font-bold hover:bg-blue-700">자동생성</button>}
+                                {foldEssential ? <ChevronDown className="w-5 h-5 text-blue-400"/> : <ChevronUp className="w-5 h-5 text-blue-400"/>}
+                            </div>
+                        </div>
+                        {!foldEssential && (
+                            <div className="p-4 animate-fadeIn">
+                                <AutoResizingTextarea className="w-full p-3 bg-slate-50 rounded-xl text-xs min-h-[150px] outline-none" value={essentialAnalysisText} onChange={(e:any)=>setEssentialAnalysisText(e.target.value)} placeholder="필수 보장 분석 내용..." />
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="bg-white rounded-3xl border-2 border-slate-200 shadow-lg overflow-hidden flex flex-col">
+                        <div className="flex justify-between items-center p-4 bg-emerald-50 border-b cursor-pointer" onClick={() => setFoldOptional(!foldOptional)}>
+                            <h4 className="font-extrabold text-emerald-700 flex items-center"><List className="w-4 h-4 mr-2"/>선택구성 분석</h4>
+                            <div className="flex items-center gap-2">
+                                {exportMode === 'none' && <button onClick={(e) => {e.stopPropagation(); generateOptionalAnalysis();}} className="text-[10px] bg-emerald-600 text-white px-2 py-1 rounded-lg font-bold hover:bg-emerald-700">자동생성</button>}
+                                {foldOptional ? <ChevronDown className="w-5 h-5 text-emerald-400"/> : <ChevronUp className="w-5 h-5 text-emerald-400"/>}
+                            </div>
+                        </div>
+                        {!foldOptional && (
+                            <div className="p-4 animate-fadeIn">
+                                <AutoResizingTextarea className="w-full p-3 bg-slate-50 rounded-xl text-xs min-h-[150px] outline-none" value={optionalAnalysisText} onChange={(e:any)=>setOptionalAnalysisText(e.target.value)} placeholder="선택 보장 분석 내용..." />
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="bg-white rounded-3xl border-2 border-slate-200 shadow-lg overflow-hidden flex flex-col">
+                        <div className="flex justify-between items-center p-4 bg-indigo-50 border-b cursor-pointer" onClick={() => setFoldProduct(!foldProduct)}>
+                            <h4 className="font-extrabold text-indigo-700 flex items-center"><MessageCircle className="w-4 h-4 mr-2"/>상품별 상세진단</h4>
+                            <div className="flex items-center gap-2">
+                                {exportMode === 'none' && <button onClick={(e) => {e.stopPropagation(); generateProductAnalysis();}} className="text-[10px] bg-indigo-600 text-white px-2 py-1 rounded-lg font-bold hover:bg-indigo-700">초안생성</button>}
+                                {foldProduct ? <ChevronDown className="w-5 h-5 text-indigo-400"/> : <ChevronUp className="w-5 h-5 text-indigo-400"/>}
+                            </div>
+                        </div>
+                        {!foldProduct && (
+                            <div className="p-4 animate-fadeIn">
+                                <AutoResizingTextarea className="w-full p-3 bg-slate-50 rounded-xl text-xs min-h-[150px] outline-none" value={expertOpinionComment} onChange={(e:any)=>setExpertOpinionComment(e.target.value)} placeholder="개별 상품 진단 내용..." />
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {/* Bottom Preview: Huge & Visual */}
+                <div className="bg-white p-6 md:p-14 rounded-[3.5rem] border-4 border-slate-100 shadow-2xl relative overflow-hidden">
+                    <div className="absolute top-0 left-0 w-full h-3 bg-indigo-600"></div>
+                    <div className="flex justify-between items-center mb-12">
+                        <div className="flex items-center gap-5">
+                            <div className="bg-indigo-600 p-4 rounded-3xl shadow-xl shadow-indigo-200 text-white"><FileText className="w-10 h-10"/></div>
+                            <div>
+                                <h4 className="font-black text-4xl text-slate-800 tracking-tighter">리포트 최종 출력물</h4>
+                                <p className="text-slate-400 font-bold mt-1 uppercase tracking-widest text-xs">Customized Insurance Analysis Report</p>
+                            </div>
+                        </div>
+                        {exportMode === 'none' && (
+                            <button onClick={handleAnalyzeReport} className="bg-[#3C1E1E] text-[#FEE500] px-10 py-5 rounded-[2rem] font-black text-2xl shadow-2xl flex items-center hover:scale-105 active:scale-95 transition-all">
+                                <Wand2 className="w-8 h-8 mr-4"/> 리포트 생성
+                            </button>
+                        )}
+                    </div>
+                    <div className="bg-[#FDFDFD] p-6 md:p-14 rounded-[3rem] border-2 border-slate-100 shadow-inner min-h-[1200px]">
+                        {analysisContent}
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
+    const renderPage4 = () => (
+        <div className="space-y-8">
+            <PageHeader title="보강 설계 제안" icon={ShieldCheck} isMobile={isMobile} />
+            <div className="bg-white rounded-3xl border-2 border-slate-200 shadow-xl overflow-hidden">
+                <div className="flex justify-between p-6 bg-slate-50 border-b"><h4 className={`font-black flex items-center ${isMobile ? 'text-lg' : 'text-xl'}`}><FileText className="mr-2"/> 제안 보험 목록</h4>{exportMode === 'none' && <button onClick={() => setProposedList([...proposedList, { id: Date.now(), company: '', product: '', type: '비갱신', term: '', premium: 0, memo: '' }])} className="bg-slate-800 text-white px-4 py-2 rounded-xl text-sm font-bold hover:bg-slate-900 transition-colors"><Plus className="inline w-4 h-4 mr-1"/> 추가</button>}</div>
+                <div className="overflow-x-auto"><table className="w-full text-center min-w-[700px]"><thead><tr className="bg-slate-100 font-bold text-slate-600 text-sm"><th>보험사</th><th>상품명</th><th>타입</th><th>납입/만기</th><th>보험료</th><th>메모</th><th className={exportMode !== 'none' ? 'hidden' : ''}>삭제</th></tr></thead><tbody>{proposedList.map((p, i) => (<tr key={p.id} className={`border-b h-14 ${i%2!==0?'bg-slate-50':''}`}><td className="py-2 px-2"><EditableInput value={p.company} onChange={(e:any)=>handleListChange(setProposedList,p.id,'company',e.target.value)} exportMode={exportMode}/></td><td className="py-2 px-2"><EditableInput value={p.product} onChange={(e:any)=>handleListChange(setProposedList,p.id,'product',e.target.value)} exportMode={exportMode}/></td><td className="py-2 px-2"><EditableSelect value={p.type} onChange={(e:any)=>handleListChange(setProposedList,p.id,'type',e.target.value)} options={['비갱신','갱신형']} exportMode={exportMode}/></td><td className="py-2 px-2"><EditableInput value={p.term} onChange={(e:any)=>handleListChange(setProposedList,p.id,'term',e.target.value)} exportMode={exportMode}/></td><td className="py-2 px-2"><EditableInput type="number" value={p.premium} onChange={(e:any)=>handleListChange(setProposedList,p.id,'premium',Number(e.target.value))} exportMode={exportMode}/></td><td className="py-2 px-2"><EditableInput value={p.memo} onChange={(e:any)=>handleListChange(setProposedList,p.id,'memo',e.target.value)} exportMode={exportMode}/></td><td className={exportMode !== 'none' ? '' : 'hidden'}><button onClick={()=>setProposedList(prev=>prev.filter(x=>x.id!==p.id))}><Trash2 className="w-4 h-4 text-slate-400 hover:text-rose-500"/></button></td></tr>))}</tbody></table></div>
+            </div>
+            <div className="bg-white p-6 md:p-8 rounded-[2.5rem] border-2 border-slate-200 shadow-xl">
+                <div className={`flex justify-between items-center mb-6 ${isMobile ? 'flex-col items-start gap-4' : ''}`}><h4 className={`font-extrabold text-slate-800 flex items-center ${isMobile ? 'text-xl' : 'text-2xl'}`}><Calculator className="w-6 h-6 mr-2 text-blue-600" /> 📋 리모델링 시뮬레이션</h4>{exportMode === 'none' && <button onClick={() => setShowSimulationFilter(!showSimulationFilter)} className="text-sm bg-slate-100 p-2 rounded-lg font-bold flex items-center"><Filter className="w-4 h-4 mr-1.5"/> 항목 필터</button>}</div>
+                {showSimulationFilter && <div className="bg-slate-50 p-4 rounded-xl mb-4 grid grid-cols-2 md:grid-cols-5 gap-2">{SELECTION_CATEGORIES.map(cat => <button key={cat} onClick={() => toggleSimulationCat(cat)} className={`p-2 rounded-lg text-xs font-bold border ${simulationSelectionCats.includes(cat) ? 'bg-indigo-600 text-white' : 'bg-white'}`}>{cat}</button>)}</div>}
+                <div className="overflow-x-auto">
+                    <table className="w-full text-center text-sm min-w-[700px]">
+                        <thead className="bg-slate-100 text-slate-700 font-black"><tr className="h-12"><th className="px-4 py-2">구분</th><th className="px-4 py-2">항목</th><th className="px-4 py-2">기존 유지(A)</th><th className="px-4 py-2">보강 금액(B)</th><th className="px-4 py-2 text-purple-600">= 합계</th><th className="px-4 py-2">달성률</th></tr></thead>
+                        <tbody>{analysisData.filter(d => ['필수1', '필수2', '필수3'].includes(d.group) || (d.group === '선택' && simulationSelectionCats.includes(d.category))).map((d, i, arr) => {
+                            const grpSpan = calculateRowSpan(arr, i, 'group');
+                            let kept = 0; insuranceList.forEach(ins => { if (ins.opinion === '유지사용' && d.productAmounts?.[ins.id]) kept += d.productAmounts[ins.id]; });
+                            const manualExisting = d.addedAmounts?.['manual_existing'];
+                            const finalExisting = manualExisting !== undefined ? manualExisting : kept;
+                            const added = d.addedAmounts?.['manual'] || 0;
+                            const total = finalExisting + added;
+                            const percentage = d.recommended > 0 ? Math.round((total / d.recommended) * 100) : 0;
+                            const realIdx = initialAnalysisItems.findIndex(item => item.name === d.name);
+                            return <tr key={i} className="border-b h-12">
+                                {grpSpan > 0 && <td rowSpan={grpSpan} className="font-bold bg-white border-r">{d.group}</td>}
+                                <td className="font-bold text-left pl-4">{d.name}</td>
+                                <td className="font-bold text-blue-600 bg-blue-50/30"><EditableInput type="number" value={finalExisting/10000} onChange={(e:any)=>handleAmountChange(realIdx,'manual_existing',e.target.value,'added')} exportMode={exportMode}/></td>
+                                <td className="font-bold text-emerald-600 bg-emerald-50/30"><EditableInput type="number" value={added/10000} onChange={(e:any)=>handleAmountChange(realIdx,'manual',e.target.value,'added')} exportMode={exportMode}/></td>
+                                <td className="font-black text-purple-600">{formatNumber(total/10000)}만</td>
+                                <td className="font-bold text-xs"><span className={`px-2 py-1 rounded-full ${percentage >= 100 ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{percentage}%</span></td>
+                            </tr>
+                        })}</tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    );
+
+    const renderPage5 = () => {
+        const bp = insuranceList.reduce((a, b) => a + Number(b.premium), 0);
+        const ap = insuranceList.filter(i => i.opinion === '유지사용').reduce((a, b) => a + Number(b.premium), 0) + proposedList.reduce((a, b) => a + Number(b.premium), 0);
+        const diff = ap - bp;
+        const bc = insuranceList.length;
+        const ac = insuranceList.filter(i => i.opinion === '유지사용').length + proposedList.length;
+        const essentialItems = analysisData.filter(d => ['필수1', '필수2', '필수3'].includes(d.group));
+        const selItems = analysisData.filter(d => d.group === '선택' && simulationSelectionCats.includes(d.category));
+
+        return (
+            <div className="space-y-8">
+                <PageHeader title="전후 비교 분석" icon={TrendingUp} isMobile={isMobile} />
+                <div className={`bg-white p-6 rounded-3xl border-2 border-slate-200 shadow-xl grid gap-6 ${layoutClass('grid-cols-3', 'grid-cols-1')}`}>
+                    <div className="md:col-span-2 flex flex-col gap-4">
+                        <div className="flex justify-between items-center font-bold text-slate-700">월 납입 보험료 변화 {diff !== 0 && (<span className={`px-2 py-1 rounded-lg ${diff > 0 ? 'bg-rose-100 text-rose-600' : 'bg-blue-100 text-blue-600'}`}>{diff > 0 ? '+' : ''}{formatNumber(diff)}원</span>)}</div>
+                        {[{l:'변경 전',v:bp, c:'bg-slate-400'}, {l:'변경 후',v:ap, c: diff>0?'bg-rose-500':'bg-blue-600'}].map((d,i)=>(<div key={i}><div className="flex justify-between text-xs font-bold text-slate-500 mb-1"><span>{d.l}</span><span>{formatNumber(d.v)}원</span></div><div className="w-full bg-slate-100 rounded-full h-6 overflow-hidden"><div className={`h-full rounded-full flex items-center justify-end px-2 text-white text-xs font-bold ${d.c}`} style={{width:`${Math.min((d.v/Math.max(bp,ap))*100,100)}%`}}>{formatNumber(d.v)}</div></div></div>))}
+                    </div>
+                    <div className="bg-slate-50 rounded-2xl p-4 flex flex-col items-center justify-center border border-slate-100"><h4 className="font-extrabold text-base text-slate-600 mb-2">가입 수량</h4><div className="flex items-center gap-3"><div className="text-2xl font-black text-slate-400">{bc}건</div><ArrowRight className="w-4 h-4 text-slate-300"/><div className="text-2xl font-black text-blue-600">{ac}건</div></div></div>
+                </div>
+                <div className="bg-white p-6 md:p-8 rounded-3xl border-2 border-slate-200 shadow-xl">
+                    <h4 className="font-extrabold text-xl mb-6 text-slate-700 flex items-center"><ShieldCheck className="w-7 h-7 mr-2 text-blue-600"/> 전후 보장 비교 (Before vs After)</h4>
+                    <div className="flex flex-col gap-2">{[...essentialItems, ...selItems].map((d, i) => { 
+                        const bv = d.current;
+                        let kept = 0; insuranceList.filter(x => x.opinion === '유지사용').forEach(x => { if (d.productAmounts?.[x.id]) kept += d.productAmounts[x.id]; }); 
+                        const manualExisting = d.addedAmounts?.['manual_existing'];
+                        const finalExisting = manualExisting !== undefined ? manualExisting : kept;
+                        const av = finalExisting + (d.addedAmounts?.['manual'] || 0); 
+                        return <BeforeAfterComparisonBar key={i} label={d.name} before={bv} after={av} recommended={d.recommended} groupType={d.group} isMobile={isMobile} />; 
+                    })}</div>
+                </div>
+            </div>
+        );
+    };
+
+    return (
+        <div className="relative bg-gray-100 min-h-screen p-4 md:p-8 flex flex-col items-center">
+            {exportMode === 'none' && (
+                <div className="sticky top-4 z-50 bg-white shadow-xl rounded-2xl p-1.5 flex gap-1 mb-6 border border-slate-200">
+                    <button onClick={() => setViewMode('pc')} className={`px-4 py-2 rounded-xl font-bold flex items-center transition-all ${viewMode === 'pc' ? 'bg-slate-800 text-white' : 'text-slate-500'}`}><Monitor className="w-4 h-4 mr-2"/> PC</button>
+                    <button onClick={() => setViewMode('mobile')} className={`px-4 py-2 rounded-xl font-bold flex items-center transition-all ${viewMode === 'mobile' ? 'bg-indigo-600 text-white' : 'text-slate-500'}`}><Smartphone className="w-4 h-4 mr-2"/> 모바일</button>
+                </div>
+            )}
+            
+            <div id="report-container" className={`bg-white transition-all origin-top ${exportMode !== 'none' ? 'w-[1280px] p-0 shadow-none' : isMobile ? 'w-full max-w-[480px] p-4 rounded-3xl shadow-2xl border-x-8 border-slate-900' : 'w-full max-w-6xl p-16 rounded-[3rem] shadow-2xl'}`} style={{ zoom: styleConfig.scale }}>
+                <div className={`flex justify-between items-center bg-[#FEE500] p-10 rounded-[2rem] mb-12 text-[#3C1E1E] ${isMobile ? 'flex-col p-6 rounded-2xl items-start gap-4 mb-6' : ''}`}>
+                    <div><h1 className={`font-black mb-2 flex items-center ${isMobile ? 'text-2xl' : 'text-5xl'}`}><MessageCircle className={`${isMobile ? 'w-8 h-8 mr-2' : 'w-12 h-12 mr-4'}`}/> {clientInfo.name}님 보장 분석</h1><p className={`font-bold ml-2 opacity-80 ${isMobile ? 'text-sm' : 'text-xl'}`}>[담당자 : {authorName}]</p></div>
+                    <div className="text-right"><h2 className={`font-black opacity-90 ${isMobile ? 'text-xl' : 'text-3xl'}`}>{exportMode === 'none' ? PAGES.find(p => p.id === activePageId)?.title : '맞춤 보장 분석 리포트'}</h2>{saveMessage && <span className="text-green-700 font-bold bg-white/50 px-3 py-1 rounded-full text-sm mt-2 inline-block"><Check className="inline w-4 h-4"/> {saveMessage}</span>}</div>
+                </div>
+                {exportMode === 'none' && <div className="flex mb-12 border-b-2 gap-2 overflow-x-auto pb-2 scrollbar-hide">{PAGES.map(p => <button key={p.id} onClick={() => setActivePageId(p.id)} className={`px-6 py-4 rounded-t-2xl font-bold whitespace-nowrap transition-colors ${isMobile ? 'text-sm px-4 py-3' : 'text-lg'} ${activePageId === p.id ? 'bg-[#3C1E1E] text-white' : 'text-slate-400 hover:bg-slate-100'}`}>{p.title}</button>)}</div>}
+                <div id="report-content" className={`font-${styleConfig.font} ${isMobile ? 'text-sm' : 'text-base'}`}>{exportMode === 'all' ? PAGES.map((p, i) => <div key={p.id} className="mb-24 page-break-after"><div className="text-slate-300 font-black mb-8 uppercase tracking-widest">Page {i + 1} - {p.title}</div>{{0:renderPage0(),1:renderPage1(),2:renderPage2(),3:renderPage3(),6:renderPage6(),4:renderPage4(),5:renderPage5()}[p.id]}</div>) : <>{activePageId === 0 && renderPage0()}{activePageId === 1 && renderPage1()}{activePageId === 2 && renderPage2()}{activePageId === 3 && renderPage3()}{activePageId === 6 && renderPage6()}{activePageId === 4 && renderPage4()}{activePageId === 5 && renderPage5()}</>}</div>
+                {exportMode === 'none' && activePageId !== 5 && <div className="flex justify-end mt-12 pt-8 border-t"><button onClick={() => { const ci = PAGES.findIndex(p => p.id === activePageId); if (ci < PAGES.length - 1) setActivePageId(PAGES[ci + 1].id); }} className="bg-[#FEE500] text-[#3C1E1E] px-8 py-4 rounded-full font-black hover:scale-105 transition-transform flex items-center shadow-lg">다음 단계 <ChevronRight className="ml-2"/></button></div>}
+            </div>
+            
+            {/* Quick Actions */}
+            {exportMode === 'none' && !isMobile && <div className="fixed top-24 right-8 flex flex-col gap-3 z-40">{[{t: '신규', i: FilePlus, f: () => { setInitForm({name: '', birth: '', gender: '남'}); setShowInitModal(true); }, c: 'bg-blue-600 text-white'}, { t: '설정', i: Settings, f: () => setShowSettings(true), c: 'bg-white text-slate-600' }, { t: '저장', i: isSaving ? RefreshCw : Save, f: handleSave, c: 'bg-white text-green-600' }, { t: '캡처', i: ImageIcon, f: () => handleExportImage('current'), c: 'bg-[#3C1E1E] text-white' }, { t: 'PDF', i: Download, f: () => handleExportImage('all'), c: 'bg-slate-200 text-slate-700' }, { t: '로그아웃', i: LogOut, f: () => setIsUserLoggedIn(false), c: 'bg-rose-600 text-white' }].map((b, i) => <button key={i} onClick={b.f} className={`w-12 h-12 rounded-full shadow-lg flex items-center justify-center transition-transform hover:scale-110 ${b.c}`}>{React.createElement(b.i, { size: 24 })}</button>)}</div>}
+            
+            {/* Modals */}
+            {showSettings && <SettingsModal show={showSettings} onClose={() => setShowSettings(false)} authorName={authorName} setAuthorName={setAuthorName} styleConfig={styleConfig} setStyleConfig={setStyleConfig} />}
+            {showInitModal && <InitialModal show={showInitModal} onClose={() => setShowInitModal(false)} initForm={initForm} setInitForm={setInitForm} handleInitSubmit={handleInitSubmit} />}
+            {modal.show && <CustomModal title={modal.title} message={modal.message} onConfirm={() => setModal({ show: false, title: '', message: '' })} />}
+        </div>
+    );
+}
